@@ -1023,7 +1023,7 @@ class ReaderViewModel(
     /**
      * Sets the image of the selected page as cover and notifies the UI of the result.
      */
-    /** Translates the page the actions sheet was opened on, on device, and hands back the Arabic text. */
+    // Translates the page the actions sheet was opened on, on device, and hands back the Arabic text.
     fun translatePage() {
         val page = (state.value.dialog as? Dialog.PageActions)?.page ?: return
         if (page.status != Page.State.Ready) return

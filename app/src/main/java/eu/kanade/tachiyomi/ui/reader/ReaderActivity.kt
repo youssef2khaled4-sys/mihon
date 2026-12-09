@@ -158,7 +158,9 @@ class ReaderActivity : BaseActivity() {
     private var menuToggleToast: Toast? = null
 
     /** Set when a page has been translated; the dialog clears it. */
-    private var translationBlocks by mutableStateOf<List<eu.kanade.presentation.reader.translation.TranslatedBlock>?>(null)
+    private var translationBlocks by mutableStateOf<List<eu.kanade.presentation.reader.translation.TranslatedBlock>?>(
+        null,
+    )
     private var readingModeToast: Toast? = null
     private val displayRefreshHost by lazy { DisplayRefreshHost(readerPreferences) }
     private val navigationOverlayState = ReaderNavigationOverlayState()
