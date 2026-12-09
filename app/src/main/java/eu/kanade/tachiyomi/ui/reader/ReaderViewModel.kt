@@ -1021,11 +1021,11 @@ class ReaderViewModel(
     }
 
     /**
-     * Sets the image of the selected page as cover and notifies the UI of the result.
+     * Translates the page currently on screen, opened from the reader's overflow menu.
      */
-    // Translates the page the actions sheet was opened on, on device, and hands back the Arabic text.
     fun translatePage() {
-        val page = (state.value.dialog as? Dialog.PageActions)?.page ?: return
+        val current = state.value
+        val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
         if (page.status != Page.State.Ready) return
         val stream = page.stream ?: return
         viewModelScope.launch {
@@ -1043,6 +1043,9 @@ class ReaderViewModel(
         }
     }
 
+    /**
+     * Sets the image of the selected page as cover and notifies the UI of the result.
+     */
     fun setAsCover() {
         val page = (state.value.dialog as? Dialog.PageActions)?.page
         if (page?.status != Page.State.Ready) return
