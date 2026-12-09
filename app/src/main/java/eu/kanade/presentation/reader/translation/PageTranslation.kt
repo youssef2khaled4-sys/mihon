@@ -187,6 +187,7 @@ object PageTranslator {
         val engine: String = "mlkit",
         val guardChanged: Int = 0,
         val guardFlagged: List<Int> = emptyList(),
+        val retried: List<Int> = emptyList(),
     )
 
     /** One block as it was finally painted, for a debug export. */
@@ -426,7 +427,17 @@ object PageTranslator {
             translated = translateScene(units, failures)
             engine = "device"
         }
-        val finished = translated ?: emptyMap()
+        val finished = HashMap(translated ?: emptyMap())
+        // A line the chosen engine skipped, or handed back in Latin letters, is tried again on its
+        // own, and then on the device. A bubble left in English is worse than a slow page.
+        val retried = ArrayList<Int>()
+        for ((index, unit) in units.withIndex()) {
+            val current = finished[index]
+            if (!current.isNullOrBlank() && current.any { it in '\u0600'..'\u06FF' }) continue
+            retried += index
+            val again = retryLine(unit, engine, apiKey, engineChoice, failures)
+            if (!again.isNullOrBlank()) finished[index] = again
+        }
         var guardChanged = 0
         val guardFlagged = ArrayList<Int>()
         for ((index, unit) in units.withIndex()) {
@@ -467,6 +478,7 @@ object PageTranslator {
             engine = engine,
             guardChanged = guardChanged,
             guardFlagged = guardFlagged,
+            retried = retried,
         )
     }
 
@@ -560,6 +572,35 @@ object PageTranslator {
      * back exactly one line per input line, that language falls back to one line at a time, so a
      * missing or extra line can never shift a translation onto the wrong bubble.
      */
+    // One line again, on the engine that was used and then on the device, for a line left in Latin.
+    private suspend fun retryLine(
+        unit: RawBlock,
+        engine: String,
+        apiKey: String?,
+        engineChoice: TranslationEngine,
+        failures: MutableList<String>,
+    ): String? {
+        if (engine == "gemini" && !apiKey.isNullOrBlank()) {
+            val again = GeminiTranslator.translate(apiKey, listOf(0 to unit.text), DIALECT)
+            again.lines?.get(0)?.takeIf { it.isNotBlank() }?.let { return it }
+            again.error?.let { failures += "Gemini سطر: $it" }
+        }
+        if (engineChoice != TranslationEngine.DEVICE) {
+            val again = OnlineTranslator.translate(listOf(0 to unit.text))
+            again.lines?.get(0)?.takeIf { it.isNotBlank() }?.let { return it }
+            again.error?.let { failures += "أونلاين سطر: $it" }
+        }
+        return try {
+            ensureModel(unit.language) {}
+            translateBlock(unit.language, unit.text, failures)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failures += "جهاز سطر: ${e.javaClass.simpleName}: ${e.message}"
+            null
+        }
+    }
+
     private suspend fun translateScene(units: List<RawBlock>, failures: MutableList<String>): Map<Int, String> {
         val result = HashMap<Int, String>()
         val groups = units.withIndex().groupBy { it.value.language }
@@ -668,24 +709,32 @@ object PageTranslator {
         val dark = luminance(paper) < 0.5f
         val inset = (min(rect.width(), rect.height()) * 0.04f).coerceIn(2f, 12f)
 
-        // Grow into the bubble first: only over pixels that are the bubble's own colour, so the fill
-        // stops at the bubble's outline instead of climbing onto the drawing.
-        val box = growWithinPaper(page, RectF(rect), paper, maxOf(rect.height() * 0.6f, 24f))
+        // The detected block is the floor, not the ceiling: take the bubble's own colour first, but
+        // never more than a third of the block's own size in any direction, so a bubble on a white
+        // page cannot leak into the margin.
+        val limit = maxOf(rect.height() * 0.35f, rect.width() * 0.35f, 8f)
+        val box = growWithinPaper(page, RectF(rect), paper, limit)
 
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (dark) Color.WHITE else Color.BLACK
-            textAlign = Paint.Align.CENTER
+            // The layout does the alignment; a centred paint would shift every line again.
+            textAlign = Paint.Align.LEFT
             typeface = Typeface.DEFAULT_BOLD
         }
-        val maxWidth = (box.width() - 2 * inset).toInt().coerceAtLeast(16)
+        val maxWidth = (box.width() - 2 * inset).toInt().coerceAtLeast(12)
         val minSize = maxOf(10f, page.width * MIN_FONT_FRACTION)
-        var size = min(box.height() * 0.9f, box.width() * 0.45f).coerceAtLeast(minSize)
+        val floorSize = maxOf(6f, page.width * 0.006f)
+        var size = min(box.height() * 0.6f, box.width() * 0.25f).coerceAtLeast(minSize)
         var layout = layoutOf(text, paint, size, maxWidth)
-        while (size > minSize && layout.height > box.height() - 2 * inset) {
-            size = maxOf(minSize, size * 0.9f)
+
+        // Fit width and height before anything is clipped: a word wider than the box means the text
+        // is still too big, so shrink, and only stop at the floor size.
+        fun fitsAt(l: StaticLayout) = l.height <= box.height() - 2 * inset && l.width <= maxWidth
+        while (!fitsAt(layout) && size > floorSize) {
+            size = maxOf(floorSize, size * 0.92f)
             layout = layoutOf(text, paint, size, maxWidth)
         }
-        val fits = layout.height <= box.height() - 2 * inset
+        val fits = fitsAt(layout)
 
         val radius = maxOf(4f, inset * 1.4f)
         canvas.drawRoundRect(
@@ -698,7 +747,7 @@ object PageTranslator {
             },
         )
         canvas.save()
-        // Nothing may be drawn outside the painted area.
+        // Last resort only: with the text measured against the box, nothing should reach this.
         canvas.clipRect(box)
         canvas.translate(box.left + inset, box.centerY() - layout.height / 2f)
         layout.draw(canvas)
@@ -843,6 +892,7 @@ object PageTranslator {
         val root = JSONObject()
         root.put("page", JSONObject().put("width", run.pageWidth).put("height", run.pageHeight))
         root.put("engine", run.engine)
+        root.put("retried", JSONArray(run.retried))
         root.put(
             "guard",
             JSONObject()
