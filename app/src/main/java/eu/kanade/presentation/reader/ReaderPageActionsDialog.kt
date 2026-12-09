@@ -2,6 +2,7 @@ package eu.kanade.presentation.reader
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +32,7 @@ fun ReaderPageActionsDialog(
     onSetAsCover: () -> Unit,
     onShare: (Boolean) -> Unit,
     onSave: () -> Unit,
+    onTranslate: () -> Unit,
 ) {
     var showSetCoverDialog by remember { mutableStateOf(false) }
 
@@ -83,6 +85,15 @@ fun ReaderPageActionsDialog(
             },
             onDismiss = { showSetCoverDialog = false },
         )
+        TextButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                onTranslate()
+                onDismissRequest()
+            },
+        ) {
+            Text("ترجمة الصفحة")
+        }
     }
 }
 

@@ -156,6 +156,9 @@ class ReaderActivity : BaseActivity() {
     private var assistUrl: String? = null
 
     private var menuToggleToast: Toast? = null
+
+    /** Set when a page has been translated; the dialog clears it. */
+    private var translationBlocks by mutableStateOf<List<eu.kanade.presentation.reader.translation.TranslatedBlock>?>(null)
     private var readingModeToast: Toast? = null
     private val displayRefreshHost by lazy { DisplayRefreshHost(readerPreferences) }
     private val navigationOverlayState = ReaderNavigationOverlayState()
@@ -294,6 +297,12 @@ class ReaderActivity : BaseActivity() {
                 ReaderNavigationOverlay(state = navigationOverlayState)
 
                 AppBars(state = state)
+
+                translationBlocks?.let { blocks ->
+                    eu.kanade.presentation.reader.translation.PageTranslationDialog(blocks) {
+                        translationBlocks = null
+                    }
+                }
             }
 
             if (state.isLoadingAdjacentChapter) {
@@ -350,6 +359,7 @@ class ReaderActivity : BaseActivity() {
                         onSetAsCover = viewModel::setAsCover,
                         onShare = viewModel::shareImage,
                         onSave = viewModel::saveImage,
+                        onTranslate = viewModel::translatePage,
                     )
                 }
                 null -> {}
@@ -419,6 +429,9 @@ class ReaderActivity : BaseActivity() {
                     }
                     is ReaderViewModel.Event.SetCoverResult -> {
                         onSetAsCoverResult(event.result)
+                    }
+                    is ReaderViewModel.Event.PageTranslation -> {
+                        translationBlocks = event.blocks
                     }
                 }
             }

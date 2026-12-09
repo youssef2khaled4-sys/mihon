@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.SavedStateHandle
@@ -1022,6 +1023,26 @@ class ReaderViewModel(
     /**
      * Sets the image of the selected page as cover and notifies the UI of the result.
      */
+    /** Translates the page the actions sheet was opened on, on device, and hands back the Arabic text. */
+    fun translatePage() {
+        val page = (state.value.dialog as? Dialog.PageActions)?.page ?: return
+        if (page.status != Page.State.Ready) return
+        val stream = page.stream ?: return
+        viewModelScope.launch {
+            val blocks = withContext(Dispatchers.IO) {
+                val bitmap = runCatching { stream()?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                if (bitmap == null) {
+                    emptyList()
+                } else {
+                    runCatching { eu.kanade.presentation.reader.translation.PageTranslator.translate(bitmap) }
+                        .getOrDefault(emptyList())
+                }
+            }
+            closeDialog()
+            eventChannel.send(Event.PageTranslation(blocks))
+        }
+    }
+
     fun setAsCover() {
         val page = (state.value.dialog as? Dialog.PageActions)?.page
         if (page?.status != Page.State.Ready) return
@@ -1128,6 +1149,8 @@ class ReaderViewModel(
         data class SavedImage(val result: SaveImageResult) : Event
         data class ShareImage(val uri: Uri, val page: ReaderPage) : Event
         data class CopyImage(val uri: Uri) : Event
+
+        data class PageTranslation(val blocks: List<eu.kanade.presentation.reader.translation.TranslatedBlock>) : Event
     }
 }
 
