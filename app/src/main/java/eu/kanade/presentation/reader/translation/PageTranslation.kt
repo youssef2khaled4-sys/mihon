@@ -43,8 +43,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
-import kotlin.math.absWithException
 import kotlin.math.max
 import kotlin.math.min
 import com.google.mlkit.vision.text.Text as MlKitText
