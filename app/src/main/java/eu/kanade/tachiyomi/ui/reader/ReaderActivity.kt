@@ -85,7 +85,12 @@ import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
+import eu.kanade.presentation.reader.translation.GeminiTranslator
 import eu.kanade.presentation.reader.translation.PageTranslationDialog
+import eu.kanade.presentation.reader.translation.TranslationEngine
+import eu.kanade.presentation.reader.translation.TranslationEngineDialog
+import eu.kanade.presentation.reader.translation.TranslationKeyStore
+import eu.kanade.presentation.reader.translation.TranslationSettings
 import eu.kanade.presentation.reader.translation.writeTranslationDump
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
@@ -168,6 +173,9 @@ class ReaderActivity : BaseActivity() {
     private var translationError by mutableStateOf<String?>(null)
     private var translationStatus by mutableStateOf<String?>(null)
     private var translationRetryable by mutableStateOf(false)
+    private var showTranslationSettings by mutableStateOf(false)
+    private var translationHasKey by mutableStateOf(false)
+    private var translationEngine by mutableStateOf(TranslationEngine.ONLINE)
     private var readingModeToast: Toast? = null
     private val displayRefreshHost by lazy { DisplayRefreshHost(readerPreferences) }
     private val navigationOverlayState = ReaderNavigationOverlayState()
@@ -215,6 +223,9 @@ class ReaderActivity : BaseActivity() {
         windowInsetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
         super.onCreate(savedInstanceState)
+
+        translationHasKey = TranslationKeyStore.hasKey(this)
+        translationEngine = TranslationSettings.engine(this)
 
         setComposeContent {
             val state by viewModel.state.collectAsState()
@@ -312,7 +323,7 @@ class ReaderActivity : BaseActivity() {
                     ReaderTranslateButton(
                         translated = translationShown,
                         onClick = {
-                            if (translationShown) viewModel.showOriginal() else viewModel.translatePage()
+                            if (translationShown) viewModel.showOriginal() else translateWithKey()
                         },
                     )
                 }
@@ -325,6 +336,27 @@ class ReaderActivity : BaseActivity() {
 
                 AppBars(state = state)
 
+                if (showTranslationSettings) {
+                    TranslationEngineDialog(
+                        engine = translationEngine,
+                        hasKey = translationHasKey,
+                        onEngineChange = {
+                            TranslationSettings.setEngine(this@ReaderActivity, it)
+                            translationEngine = it
+                        },
+                        onSave = {
+                            TranslationKeyStore.saveKey(this@ReaderActivity, it)
+                            translationHasKey = true
+                        },
+                        onRemove = {
+                            TranslationKeyStore.clearKey(this@ReaderActivity)
+                            translationHasKey = false
+                        },
+                        onTest = { key -> GeminiTranslator.testKey(key) },
+                        onDismiss = { showTranslationSettings = false },
+                    )
+                }
+
                 if (translationStatus != null || translationError != null) {
                     PageTranslationDialog(
                         status = translationStatus,
@@ -334,7 +366,7 @@ class ReaderActivity : BaseActivity() {
                                 translationError = null
                                 translationStatus = null
                                 translationRetryable = false
-                                viewModel.translatePage()
+                                translateWithKey()
                             }
                         } else {
                             null
@@ -736,9 +768,10 @@ class ReaderActivity : BaseActivity() {
             onClickTopAppBar = ::openMangaScreen,
             bookmarked = state.bookmarked,
             onToggleBookmarked = viewModel::toggleChapterBookmark,
-            onTranslatePage = viewModel::translatePage,
+            onTranslatePage = ::translateWithKey,
             onShowOriginal = viewModel::showOriginal,
             onExportPageData = ::exportPageData,
+            onTranslationSettings = { showTranslationSettings = true },
             onOpenInWebView = ::openChapterInWebView.takeIf { isHttpSource },
             onOpenInBrowser = ::openChapterInBrowser.takeIf { isHttpSource },
             onShare = ::shareChapter.takeIf { isHttpSource },
@@ -830,11 +863,19 @@ class ReaderActivity : BaseActivity() {
         isLoadingViewer = true
     }
 
+    /** Translates with the user's own key when there is one; the reader falls back on its own. */
+    private fun translateWithKey() {
+        viewModel.translatePage(TranslationKeyStore.loadKey(this), TranslationSettings.engine(this))
+    }
+
     /** Dumps the geometry of the page on screen to a JSON file in Downloads, for debugging. */
     private fun exportPageData() {
         lifecycleScope.launch {
             toast("بجهّز بيانات الصفحة...")
-            val (json, error) = viewModel.exportPageDump()
+            val (json, error) = viewModel.exportPageDump(
+                TranslationKeyStore.loadKey(this@ReaderActivity),
+                TranslationSettings.engine(this@ReaderActivity),
+            )
             if (json == null) {
                 toast(error ?: "فشل التصدير")
                 return@launch

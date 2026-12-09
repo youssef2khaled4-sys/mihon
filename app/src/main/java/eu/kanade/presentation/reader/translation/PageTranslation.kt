@@ -184,6 +184,7 @@ object PageTranslator {
         val runs: List<RecognizerRun> = emptyList(),
         val raw: List<RawBlock> = emptyList(),
         val units: List<RawBlock> = emptyList(),
+        val engine: String = "mlkit",
     )
 
     /** One block as it was finally painted, for a debug export. */
@@ -204,15 +205,24 @@ object PageTranslator {
      * others still contribute where they found text of their own, so a Korean sound effect on an
      * English page is translated too.
      */
-    suspend fun translate(bitmap: Bitmap, onStatus: (String) -> Unit = {}): PageTranslationResult =
-        runPage(bitmap, onStatus).result
+    suspend fun translate(
+        bitmap: Bitmap,
+        onStatus: (String) -> Unit = {},
+        apiKey: String? = null,
+        engine: TranslationEngine = TranslationEngine.ONLINE,
+    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine).result
 
     /**
      * The page as JSON: the page size, every recogniser's raw block, line and word rects with their
      * text, which raw blocks the merge grouped together, and the rect each painted block got.
      */
-    suspend fun dumpJson(bitmap: Bitmap, onStatus: (String) -> Unit = {}): String {
-        val run = runPage(bitmap, onStatus)
+    suspend fun dumpJson(
+        bitmap: Bitmap,
+        onStatus: (String) -> Unit = {},
+        apiKey: String? = null,
+        engine: TranslationEngine = TranslationEngine.ONLINE,
+    ): String {
+        val run = runPage(bitmap, onStatus, apiKey, engine)
         val painted = ArrayList<PaintedBlock>()
         runCatching { renderOverlay(bitmap, run.result.blocks, painted) }
         return buildJson(run, painted)
@@ -288,7 +298,12 @@ object PageTranslator {
         RecognizerRun(language, tiles.sumOf { scriptScore(language, it.text) }, tiles)
     }
 
-    private suspend fun runPage(bitmap: Bitmap, onStatus: (String) -> Unit = {}): Run {
+    private suspend fun runPage(
+        bitmap: Bitmap,
+        onStatus: (String) -> Unit = {},
+        apiKey: String? = null,
+        engineChoice: TranslationEngine = TranslationEngine.ONLINE,
+    ): Run {
         val width = bitmap.width.coerceAtLeast(1)
         val height = bitmap.height.coerceAtLeast(1)
         val tiles = tilesOf(height)
@@ -356,30 +371,62 @@ object PageTranslator {
         val units = mergeBubbles(raw)
         val out = ArrayList<TranslatedBlock>()
         val failures = ArrayList<String>()
-        for (language in units.map { it.language }.distinct()) {
-            try {
-                ensureModel(language, onStatus)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return Run(
-                    result = PageTranslationResult(
-                        blocks = emptyList(),
-                        error = "موديل الترجمة مش متحمّل: ${e.javaClass.simpleName}: ${e.message}",
-                        retryable = true,
-                    ),
-                    pageWidth = width,
-                    pageHeight = height,
-                    runs = traced,
-                    raw = raw,
-                    units = units,
-                )
+        // The generative backend first when the user has entered a key of his own. Anything it
+        // refuses, and every page when there is no key, goes through the on-device translator
+        // exactly as before, so a bad reply or a dead network never costs the page.
+        var engine = "device"
+        var translated: Map<Int, String>? = null
+        val numbered = units.mapIndexed { index, unit -> index to unit.text }
+        // The engine the user picked first, then the online one, then the device: a rate limited or
+        // dead backend costs a little quality, never the page.
+        if (engineChoice == TranslationEngine.AI_KEY && !apiKey.isNullOrBlank()) {
+            onStatus("بترجم بمفتاحك...")
+            val generated = GeminiTranslator.translate(apiKey, numbered, DIALECT)
+            if (generated.lines != null) {
+                translated = generated.lines
+                engine = "gemini"
+            } else {
+                generated.error?.let { failures += "Gemini: $it" }
             }
         }
-        onStatus("بترجم الصفحة...")
-        val translated = translateScene(units, failures)
+        if (translated == null && engineChoice != TranslationEngine.DEVICE) {
+            onStatus("بترجم أونلاين...")
+            val online = OnlineTranslator.translate(numbered)
+            if (online.lines != null) {
+                translated = online.lines
+                engine = "online"
+            } else {
+                online.error?.let { failures += "أونلاين: $it" }
+            }
+        }
+        if (translated == null) {
+            for (language in units.map { it.language }.distinct()) {
+                try {
+                    ensureModel(language, onStatus)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return Run(
+                        result = PageTranslationResult(
+                            blocks = emptyList(),
+                            error = "موديل الترجمة مش متحمّل: ${e.javaClass.simpleName}: ${e.message}",
+                            retryable = true,
+                        ),
+                        pageWidth = width,
+                        pageHeight = height,
+                        runs = traced,
+                        raw = raw,
+                        units = units,
+                    )
+                }
+            }
+            onStatus("بترجم على الجهاز...")
+            translated = translateScene(units, failures)
+            engine = "device"
+        }
+        val finished = translated ?: emptyMap()
         for ((index, unit) in units.withIndex()) {
-            val arabic = translated[index]
+            val arabic = finished[index]
             if (arabic.isNullOrBlank()) {
                 failures += "«${unit.text.take(28)}»"
                 continue
@@ -409,6 +456,7 @@ object PageTranslator {
             runs = traced,
             raw = raw,
             units = units,
+            engine = engine,
         )
     }
 
@@ -784,6 +832,7 @@ object PageTranslator {
     private fun buildJson(run: Run, painted: List<PaintedBlock>): String {
         val root = JSONObject()
         root.put("page", JSONObject().put("width", run.pageWidth).put("height", run.pageHeight))
+        root.put("engine", run.engine)
         root.put(
             "result",
             JSONObject()

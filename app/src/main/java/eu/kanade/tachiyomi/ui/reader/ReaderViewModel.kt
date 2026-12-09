@@ -26,6 +26,7 @@ import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.reader.translation.PageTranslator
+import eu.kanade.presentation.reader.translation.TranslationEngine
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -1057,7 +1058,7 @@ class ReaderViewModel(
      * Translates the page on screen and draws the Arabic over the bubbles it came from. The page is
      * shown again with that image; [showOriginal] puts the untouched page back.
      */
-    fun translatePage() {
+    fun translatePage(apiKey: String? = null, engine: TranslationEngine = TranslationEngine.ONLINE) {
         val current = state.value
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
         viewModelScope.launch {
@@ -1074,7 +1075,7 @@ class ReaderViewModel(
             val onStatus: (String) -> Unit = { message ->
                 eventChannel.trySend(Event.PageTranslationStatus(message))
             }
-            when (val outcome = withContext(Dispatchers.IO) { translateAndRender(page, onStatus) }) {
+            when (val outcome = withContext(Dispatchers.IO) { translateAndRender(page, onStatus, apiKey, engine) }) {
                 is TranslationOutcome.Failed -> {
                     eventChannel.send(Event.PageTranslation(outcome.error, outcome.retryable))
                 }
@@ -1093,7 +1094,10 @@ class ReaderViewModel(
      * rects, which blocks the merge grouped together, and the rect each painted block got. Returns
      * the JSON, or a message saying why there is none.
      */
-    suspend fun exportPageDump(): Pair<String?, String?> {
+    suspend fun exportPageDump(
+        apiKey: String? = null,
+        engine: TranslationEngine = TranslationEngine.ONLINE,
+    ): Pair<String?, String?> {
         val current = state.value
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
             ?: return null to "مفيش صفحة حالية"
@@ -1101,7 +1105,7 @@ class ReaderViewModel(
         val bitmap = runCatching { stream()?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
             ?: return null to "تعذّر فتح صورة الصفحة"
         return try {
-            PageTranslator.dumpJson(bitmap) to null
+            PageTranslator.dumpJson(bitmap, apiKey = apiKey, engine = engine) to null
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             null to "خطأ: ${e.javaClass.simpleName}: ${e.message}"
@@ -1120,7 +1124,12 @@ class ReaderViewModel(
         reloadPage(page)
     }
 
-    private suspend fun translateAndRender(page: ReaderPage, onStatus: (String) -> Unit): TranslationOutcome {
+    private suspend fun translateAndRender(
+        page: ReaderPage,
+        onStatus: (String) -> Unit,
+        apiKey: String?,
+        engine: TranslationEngine,
+    ): TranslationOutcome {
         if (page.status != Page.State.Ready) {
             return TranslationOutcome.Failed("الصفحة مش جاهزة: ${page.status}", retryable = true)
         }
@@ -1137,7 +1146,7 @@ class ReaderViewModel(
         // This bitmap is ours: decoded from the page stream just above, never one of the image
         // loader's. Release it here so a translation pass does not leave a full page bitmap behind.
         return try {
-            val result = runCatching { PageTranslator.translate(bitmap, onStatus) }
+            val result = runCatching { PageTranslator.translate(bitmap, onStatus, apiKey, engine) }
                 .getOrElse { e ->
                     return TranslationOutcome.Failed(
                         "خطأ: ${e.javaClass.simpleName}: ${e.message}",

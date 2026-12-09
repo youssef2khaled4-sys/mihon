@@ -21,6 +21,7 @@ fun ReaderTopBar(
     onTranslatePage: (() -> Unit)?,
     onShowOriginal: (() -> Unit)?,
     onExportPageData: (() -> Unit)?,
+    onTranslationSettings: (() -> Unit)?,
     onOpenInWebView: (() -> Unit)?,
     onOpenInBrowser: (() -> Unit)?,
     onShare: (() -> Unit)?,
@@ -72,6 +73,14 @@ fun ReaderTopBar(
                         add(
                             AppBar.OverflowAction(
                                 title = "تصدير بيانات الصفحة",
+                                onClick = it,
+                            ),
+                        )
+                    }
+                    onTranslationSettings?.let {
+                        add(
+                            AppBar.OverflowAction(
+                                title = "إعدادات الترجمة",
                                 onClick = it,
                             ),
                         )
