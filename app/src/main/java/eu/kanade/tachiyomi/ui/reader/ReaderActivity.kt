@@ -81,7 +81,6 @@ import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.presentation.reader.translation.PageTranslationDialog
-import eu.kanade.presentation.reader.translation.TranslatedBlock
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
@@ -160,7 +159,6 @@ class ReaderActivity : BaseActivity() {
     private var menuToggleToast: Toast? = null
 
     /** Set when a page has been translated; the dialog clears it. */
-    private var translationBlocks by mutableStateOf<List<TranslatedBlock>?>(null)
     private var translationError by mutableStateOf<String?>(null)
     private var translationStatus by mutableStateOf<String?>(null)
     private var translationRetryable by mutableStateOf(false)
@@ -303,15 +301,12 @@ class ReaderActivity : BaseActivity() {
 
                 AppBars(state = state)
 
-                val translated = translationBlocks
-                if (translated != null || translationStatus != null) {
+                if (translationStatus != null || translationError != null) {
                     PageTranslationDialog(
-                        blocks = translated ?: emptyList(),
                         status = translationStatus,
                         error = translationError,
                         onRetry = if (translationRetryable) {
                             {
-                                translationBlocks = null
                                 translationError = null
                                 translationStatus = null
                                 translationRetryable = false
@@ -321,7 +316,6 @@ class ReaderActivity : BaseActivity() {
                             null
                         },
                         onDismiss = {
-                            translationBlocks = null
                             translationError = null
                             translationStatus = null
                             translationRetryable = false
@@ -455,7 +449,6 @@ class ReaderActivity : BaseActivity() {
                         onSetAsCoverResult(event.result)
                     }
                     is ReaderViewModel.Event.PageTranslation -> {
-                        translationBlocks = event.blocks
                         translationError = event.error
                         translationStatus = null
                         translationRetryable = event.retryable
@@ -720,6 +713,7 @@ class ReaderActivity : BaseActivity() {
             bookmarked = state.bookmarked,
             onToggleBookmarked = viewModel::toggleChapterBookmark,
             onTranslatePage = viewModel::translatePage,
+            onShowOriginal = viewModel::showOriginal,
             onOpenInWebView = ::openChapterInWebView.takeIf { isHttpSource },
             onOpenInBrowser = ::openChapterInBrowser.takeIf { isHttpSource },
             onShare = ::shareChapter.takeIf { isHttpSource },

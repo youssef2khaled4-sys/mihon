@@ -180,7 +180,8 @@ class WebtoonPageHolder(
     private suspend fun setImage() {
         progressIndicator.setProgress(0)
 
-        val streamFn = page?.stream ?: return
+        // The translated image, when this page has one, is drawn instead of the original.
+        val streamFn = page?.translatedStream ?: page?.stream ?: return
 
         try {
             val buffer = withContext(Dispatchers.IO) { streamFn().use { Buffer().readFrom(it) } }

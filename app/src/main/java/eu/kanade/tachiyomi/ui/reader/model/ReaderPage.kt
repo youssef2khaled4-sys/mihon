@@ -15,4 +15,11 @@ open class ReaderPage(
     /** Set by a viewer before the download; filled during [Page.State.DownloadImage]. */
     @Volatile
     var downloadStream: DownloadStream? = null
+
+    /**
+     * The page image to draw instead of [stream], set when a translation has been drawn onto it.
+     * Only the viewer reads this, so a download still saves the original page.
+     */
+    @Volatile
+    var translatedStream: (() -> InputStream)? = null
 }

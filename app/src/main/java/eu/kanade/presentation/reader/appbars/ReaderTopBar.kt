@@ -19,6 +19,7 @@ fun ReaderTopBar(
     bookmarked: Boolean,
     onToggleBookmarked: () -> Unit,
     onTranslatePage: (() -> Unit)?,
+    onShowOriginal: (() -> Unit)?,
     onOpenInWebView: (() -> Unit)?,
     onOpenInBrowser: (() -> Unit)?,
     onShare: (() -> Unit)?,
@@ -54,6 +55,14 @@ fun ReaderTopBar(
                         add(
                             AppBar.OverflowAction(
                                 title = "ترجمة الصفحة",
+                                onClick = it,
+                            ),
+                        )
+                    }
+                    onShowOriginal?.let {
+                        add(
+                            AppBar.OverflowAction(
+                                title = "إظهار النص الأصلي",
                                 onClick = it,
                             ),
                         )

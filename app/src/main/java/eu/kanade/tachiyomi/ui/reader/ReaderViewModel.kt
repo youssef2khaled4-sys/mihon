@@ -26,7 +26,6 @@ import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.reader.translation.PageTranslator
-import eu.kanade.presentation.reader.translation.PageTranslator.PageTranslationResult
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -96,6 +95,8 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.source.local.image.LocalCoverManager
 import tachiyomi.source.local.isLocal
+import java.io.ByteArrayInputStream
+import java.util.LinkedHashMap
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -1022,49 +1023,112 @@ class ReaderViewModel(
         }
     }
 
+    /** A translated page: the page image with the Arabic drawn on it. */
+    private class TranslatedPage(val image: ByteArray)
+
+    /** Recently translated pages, so showing the translation again needs no second OCR pass. */
+    private val translatedPages = object : LinkedHashMap<ReaderPage, TranslatedPage>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ReaderPage, TranslatedPage>?): Boolean {
+            return size > 6
+        }
+    }
+
+    private sealed interface TranslationOutcome {
+        class Done(val image: ByteArray, val skipped: Int) : TranslationOutcome
+        class Failed(val error: String, val retryable: Boolean) : TranslationOutcome
+    }
+
     /**
-     * Translates the page currently on screen, opened from the reader's overflow menu.
+     * Translates the page on screen and draws the Arabic over the bubbles it came from. The page is
+     * shown again with that image; [showOriginal] puts the untouched page back.
      */
     fun translatePage() {
         val current = state.value
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
         viewModelScope.launch {
             closeDialog()
+            if (page == null) {
+                eventChannel.send(Event.PageTranslation("مفيش صفحة حالية", retryable = false, skipped = 0))
+                return@launch
+            }
+            translatedPages[page]?.let { cached ->
+                applyTranslation(page, cached.image)
+                return@launch
+            }
             eventChannel.send(Event.PageTranslationStatus("بقرا الصفحة..."))
-            val result = withContext(Dispatchers.IO) {
-                if (page == null) {
-                    PageTranslationResult(emptyList(), "مفيش صفحة حالية")
-                } else if (page.status != Page.State.Ready) {
-                    PageTranslationResult(emptyList(), "الصفحة مش جاهزة: ${page.status}")
-                } else {
-                    val stream = page.stream
-                    if (stream == null) {
-                        PageTranslationResult(emptyList(), "مفيش ملف للصفحة دي")
-                    } else {
-                        val decoded = runCatching { stream()?.use { BitmapFactory.decodeStream(it) } }
-                        val bitmap = decoded.getOrNull()
-                        if (bitmap == null) {
-                            val why = decoded.exceptionOrNull()
-                                ?.let { "${it.javaClass.simpleName}: ${it.message}" }
-                                ?: "decodeStream رجع null"
-                            PageTranslationResult(emptyList(), "تعذّر فتح صورة الصفحة: $why")
-                        } else {
-                            val onStatus: (String) -> Unit = { message ->
-                                eventChannel.trySend(Event.PageTranslationStatus(message))
-                            }
-                            runCatching { PageTranslator.translate(bitmap, onStatus) }
-                                .getOrElse { e ->
-                                    PageTranslationResult(
-                                        emptyList(),
-                                        "خطأ: ${e.javaClass.simpleName}: ${e.message}",
-                                        retryable = true,
-                                    )
-                                }
-                        }
-                    }
+            val onStatus: (String) -> Unit = { message ->
+                eventChannel.trySend(Event.PageTranslationStatus(message))
+            }
+            when (val outcome = withContext(Dispatchers.IO) { translateAndRender(page, onStatus) }) {
+                is TranslationOutcome.Failed -> {
+                    eventChannel.send(Event.PageTranslation(outcome.error, outcome.retryable, skipped = 0))
+                }
+                is TranslationOutcome.Done -> {
+                    translatedPages[page] = TranslatedPage(outcome.image)
+                    applyTranslation(page, outcome.image)
+                    // A null message closes the dialog; only a leftover block is worth reporting.
+                    val message = if (outcome.skipped > 0) "${outcome.skipped} فقرة سيبناها بالأصل" else null
+                    eventChannel.send(Event.PageTranslation(message, retryable = false, skipped = outcome.skipped))
                 }
             }
-            eventChannel.send(Event.PageTranslation(result.blocks, result.error, result.retryable))
+        }
+    }
+
+    /** Puts the untouched page back on screen, for the page that is showing now. */
+    fun showOriginal() {
+        val current = state.value
+        val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
+        if (translatedPages[page] == null) return
+        page.translatedStream = null
+        reloadPage(page)
+    }
+
+    private suspend fun translateAndRender(page: ReaderPage, onStatus: (String) -> Unit): TranslationOutcome {
+        if (page.status != Page.State.Ready) {
+            return TranslationOutcome.Failed("الصفحة مش جاهزة: ${page.status}", retryable = true)
+        }
+        val stream = page.stream
+            ?: return TranslationOutcome.Failed("مفيش ملف للصفحة دي", retryable = false)
+        val decoded = runCatching { stream()?.use { BitmapFactory.decodeStream(it) } }
+        val bitmap = decoded.getOrNull()
+        if (bitmap == null) {
+            val why = decoded.exceptionOrNull()
+                ?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                ?: "decodeStream رجع null"
+            return TranslationOutcome.Failed("تعذّر فتح صورة الصفحة: $why", retryable = true)
+        }
+        val result = runCatching { PageTranslator.translate(bitmap, onStatus) }
+            .getOrElse { e ->
+                return TranslationOutcome.Failed(
+                    "خطأ: ${e.javaClass.simpleName}: ${e.message}",
+                    retryable = true,
+                )
+            }
+        if (result.blocks.isEmpty()) {
+            return TranslationOutcome.Failed(result.error ?: "مفيش كلام في الصفحة دي", result.retryable)
+        }
+        val image = PageTranslator.renderOverlay(bitmap, result.blocks)
+            ?: return TranslationOutcome.Failed(
+                "تعذّر تجهيز صورة الترجمة",
+                retryable = true,
+            )
+        return TranslationOutcome.Done(image, result.skipped)
+    }
+
+    private fun applyTranslation(page: ReaderPage, image: ByteArray) {
+        page.translatedStream = { ByteArrayInputStream(image) }
+        reloadPage(page)
+    }
+
+    /**
+     * Asks the viewer to draw the page again after its stream changed. The page holders follow the
+     * page status, so a short trip through LoadPage and back to Ready re-renders it.
+     */
+    private fun reloadPage(page: ReaderPage) {
+        page.status = Page.State.LoadPage
+        viewModelScope.launch {
+            delay(80)
+            page.status = Page.State.Ready
         }
     }
 
@@ -1179,9 +1243,9 @@ class ReaderViewModel(
         data class CopyImage(val uri: Uri) : Event
 
         data class PageTranslation(
-            val blocks: List<eu.kanade.presentation.reader.translation.TranslatedBlock>,
             val error: String?,
             val retryable: Boolean = false,
+            val skipped: Int = 0,
         ) : Event
 
         data class PageTranslationStatus(val message: String) : Event
