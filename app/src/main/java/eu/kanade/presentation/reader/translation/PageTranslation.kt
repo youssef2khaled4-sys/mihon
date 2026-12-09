@@ -101,6 +101,12 @@ object PageTranslator {
     /** Below this many recognised characters the page is treated as having no text. */
     private const val MIN_TEXT = 8
 
+    /** One OCR input. A whole 800x10000 webtoon strip is downscaled to mush by the recogniser. */
+    private const val TILE_HEIGHT = 1200
+
+    /** Tiles overlap so a line cut by a boundary is still read whole in one of them. */
+    private const val TILE_OVERLAP = 160
+
     /** Languages whose model is already downloaded in this process. */
     private val modelsReady = HashSet<String>()
 
@@ -151,12 +157,19 @@ object PageTranslator {
         val members: MutableList<Int> = ArrayList(),
     )
 
-    /** One recogniser's turn at the page, kept whole so a debug export can show its raw geometry. */
+    /** One recogniser's read of one tile, kept so a debug export can show its raw geometry. */
+    private class TileRun(
+        val top: Int,
+        val height: Int,
+        val text: MlKitText?,
+        val error: String?,
+    )
+
+    /** One recogniser's tiles, kept whole so a debug export can show its raw geometry. */
     private class RecognizerRun(
         val language: String,
         val score: Int,
-        val text: MlKitText?,
-        val error: String?,
+        val tiles: List<TileRun>,
     )
 
     /** What one page produced: the result, plus everything needed to explain it. */
@@ -201,68 +214,138 @@ object PageTranslator {
         return buildJson(run, painted)
     }
 
-    private suspend fun runPage(bitmap: Bitmap, onStatus: (String) -> Unit = {}): Run {
-        val width = bitmap.width.coerceAtLeast(1).toFloat()
-        val height = bitmap.height.coerceAtLeast(1).toFloat()
-        val image = InputImage.fromBitmap(bitmap, 0)
-        val runs = coroutineScope {
-            recognizers
-                .map { r ->
-                    async<Pair<Triple<String, MlKitText, Int>?, String?>> {
-                        try {
-                            val text = r.client.process(image).awaitResult()
-                            val score = text.textBlocks.sumOf { b -> b.lines.sumOf { it.text.trim().length } }
-                            Triple(r.language, text, score) to null
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            null to "${r.language}: ${e.javaClass.simpleName}: ${e.message}"
-                        }
-                    }
-                }
-                .awaitAll()
+    /** One horizontal slice of the page, in page coordinates. */
+    private class Tile(val top: Int, val height: Int)
+
+    private fun tilesOf(height: Int): List<Tile> {
+        if (height <= TILE_HEIGHT) return listOf(Tile(0, height))
+        val step = (TILE_HEIGHT - TILE_OVERLAP).coerceAtLeast(TILE_HEIGHT / 2)
+        val out = ArrayList<Tile>()
+        var top = 0
+        while (top < height) {
+            val h = min(TILE_HEIGHT, height - top)
+            out += Tile(top, h)
+            if (top + h >= height) break
+            top += step
         }
-        val recognizerErrors = runs.mapNotNull { it.second }
-        val traced = runs.map { (found, error) ->
-            if (found == null) {
-                RecognizerRun("unknown", 0, null, error)
-            } else {
-                RecognizerRun(found.first, found.third, found.second, null)
+        return out
+    }
+
+    /** Reads one tile with one recogniser, at full page resolution. */
+    private suspend fun readTile(bitmap: Bitmap, tile: Tile, recognizer: Recognizer): Pair<MlKitText?, String?> {
+        val slice = try {
+            Bitmap.createBitmap(bitmap, 0, tile.top, bitmap.width, tile.height)
+        } catch (e: Exception) {
+            return null to "قص الشريحة فشل: ${e.javaClass.simpleName}: ${e.message}"
+        }
+        return try {
+            recognizer.client.process(InputImage.fromBitmap(slice, 0)).awaitResult() to null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null to "${e.javaClass.simpleName}: ${e.message}"
+        } finally {
+            if (slice !== bitmap) slice.recycle()
+        }
+    }
+
+    private fun matchesScript(language: String, ch: Char): Boolean = when (language) {
+        TranslateLanguage.ENGLISH -> ch in 'a'..'z' || ch in 'A'..'Z' || ch in '\u00C0'..'\u00FF'
+        TranslateLanguage.KOREAN -> ch in '\uAC00'..'\uD7A3' || ch in '\u1100'..'\u11FF'
+        TranslateLanguage.JAPANESE -> ch in '\u3040'..'\u30FF' || ch in '\u4E00'..'\u9FFF'
+        TranslateLanguage.CHINESE -> ch in '\u4E00'..'\u9FFF'
+        else -> ch.isLetterOrDigit()
+    }
+
+    /**
+     * How much text a recogniser found in its own script. Counting every character let a Chinese
+     * recogniser win an English page by reading the lettering as noise, and its junk then won the
+     * whole page.
+     */
+    private fun scriptScore(language: String, text: MlKitText?): Int {
+        if (text == null) return 0
+        var score = 0
+        for (block in text.textBlocks) {
+            for (line in block.lines) {
+                for (ch in line.text) if (matchesScript(language, ch)) score++
             }
         }
-        val found = runs.mapNotNull { it.first }.sortedByDescending { it.third }
-        val primary = found.firstOrNull()
-            ?: return Run(
+        return score
+    }
+
+    /** Whether a line really is in that script, so a second recogniser's noise never becomes a block. */
+    private fun isPlausible(language: String, text: String): Boolean {
+        if (text.length < 2) return false
+        val hits = text.count { matchesScript(language, it) }
+        return hits >= 2 && hits >= 0.6f * text.length
+    }
+
+    private fun runsOf(traces: Map<String, List<TileRun>>): List<RecognizerRun> = traces.map { (language, tiles) ->
+        RecognizerRun(language, tiles.sumOf { scriptScore(language, it.text) }, tiles)
+    }
+
+    private suspend fun runPage(bitmap: Bitmap, onStatus: (String) -> Unit = {}): Run {
+        val width = bitmap.width.coerceAtLeast(1)
+        val height = bitmap.height.coerceAtLeast(1)
+        val tiles = tilesOf(height)
+        val traces = LinkedHashMap<String, MutableList<TileRun>>()
+        fun trace(language: String, tile: Tile, text: MlKitText?, error: String?) {
+            traces.getOrPut(language) { ArrayList() } += TileRun(tile.top, tile.height, text, error)
+        }
+
+        // One tile with every recogniser decides the scripts; the whole page is never read four times.
+        val probe = tiles[tiles.size / 2]
+        val scored = ArrayList<Triple<Recognizer, MlKitText?, Int>>()
+        for (recognizer in recognizers) {
+            val (text, error) = readTile(bitmap, probe, recognizer)
+            trace(recognizer.language, probe, text, error)
+            scored += Triple(recognizer, text, scriptScore(recognizer.language, text))
+        }
+        val primary = scored.filter { it.second != null }.maxByOrNull { it.third }
+        if (primary == null || primary.third < MIN_TEXT) {
+            return Run(
                 result = PageTranslationResult(
                     blocks = emptyList(),
-                    error = "التعرّف على النص فشل: " + recognizerErrors.joinToString(" | "),
+                    error = "التعرّف على النص فشل: " + traces.values.flatten().mapNotNull { it.error }
+                        .distinct().take(3).joinToString(" | "),
                     retryable = true,
                 ),
-                pageWidth = bitmap.width,
-                pageHeight = bitmap.height,
-                runs = traced,
+                pageWidth = width,
+                pageHeight = height,
+                runs = runsOf(traces),
             )
-        if (primary.third < MIN_TEXT) {
-            return Run(PageTranslationResult(emptyList()), bitmap.width, bitmap.height, traced)
         }
+        // The best other script is read too, so Chinese credits on an English page still translate.
+        val secondary = scored
+            .filter { it.first.language != primary.first.language && it.third >= MIN_TEXT }
+            .maxByOrNull { it.third }
+            ?.first
 
         val raw = ArrayList<RawBlock>()
         val unplaceable = ArrayList<String>()
-        collect(primary.first, primary.second, raw, unplaceable)
-        // The other scripts only add what the winning one missed, and only when they found enough
-        // text of their own that it is unlikely to be noise from the wrong script.
-        val secondaryFloor = (primary.third / 3).coerceAtLeast(MIN_TEXT)
-        for ((language, text, score) in found.drop(1)) {
-            if (score < secondaryFloor) continue
-            val extra = ArrayList<RawBlock>()
-            collect(language, text, extra, unplaceable)
-            for (block in extra) {
-                if (raw.any { overlaps(it.box, block.box) }) continue
-                raw += block
+        for ((index, tile) in tiles.withIndex()) {
+            onStatus("بقرا الصفحة... ${index + 1}/${tiles.size}")
+            if (tile === probe) {
+                collect(primary.first.language, primary.second!!, raw, unplaceable, probe.top)
+            } else {
+                val (text, error) = readTile(bitmap, tile, primary.first)
+                trace(primary.first.language, tile, text, error)
+                if (text != null) collect(primary.first.language, text, raw, unplaceable, tile.top)
             }
         }
+        if (secondary != null) {
+            for (tile in tiles) {
+                val (text, error) = readTile(bitmap, tile, secondary)
+                trace(secondary.language, tile, text, error)
+                if (text != null) {
+                    collect(secondary.language, text, raw, unplaceable, tile.top, requireScript = true)
+                }
+            }
+        }
+        val traced = runsOf(traces)
+
         if (raw.isEmpty()) {
-            return Run(PageTranslationResult(emptyList()), bitmap.width, bitmap.height, traced, raw)
+            return Run(PageTranslationResult(emptyList()), width, height, traced, raw)
         }
         raw.forEachIndexed { index, block -> block.members += index }
 
@@ -281,8 +364,8 @@ object PageTranslator {
                         error = "موديل الترجمة مش متحمّل: ${e.javaClass.simpleName}: ${e.message}",
                         retryable = true,
                     ),
-                    pageWidth = bitmap.width,
-                    pageHeight = bitmap.height,
+                    pageWidth = width,
+                    pageHeight = height,
                     runs = traced,
                     raw = raw,
                     units = units,
@@ -296,10 +379,10 @@ object PageTranslator {
             }
             out += TranslatedBlock(
                 text = arabic,
-                left = unit.box.left / width,
-                top = unit.box.top / height,
-                right = unit.box.right / width,
-                bottom = unit.box.bottom / height,
+                left = unit.box.left / width.toFloat(),
+                top = unit.box.top / height.toFloat(),
+                right = unit.box.right / width.toFloat(),
+                bottom = unit.box.bottom / height.toFloat(),
             )
         }
         val error = if (out.isEmpty()) {
@@ -314,8 +397,8 @@ object PageTranslator {
                 retryable = out.isEmpty(),
                 note = if (out.isEmpty()) null else skippedNote(unplaceable, failures),
             ),
-            pageWidth = bitmap.width,
-            pageHeight = bitmap.height,
+            pageWidth = width,
+            pageHeight = height,
             runs = traced,
             raw = raw,
             units = units,
@@ -328,15 +411,20 @@ object PageTranslator {
         text: MlKitText,
         into: MutableList<RawBlock>,
         unplaceable: MutableList<String>,
+        offsetY: Int = 0,
+        requireScript: Boolean = false,
     ) {
         for (block in text.textBlocks) {
             val line = block.lines.joinToString(" ") { it.text }.trim()
-            val box = boxOf(block)
+            val box = boxOf(block)?.also { it.offset(0, offsetY) }
             if (box == null) {
                 if (line.isNotEmpty()) unplaceable += line
                 continue
             }
             if (line.isEmpty()) continue
+            // Tiles overlap and a second recogniser adds what the first missed: never paint twice.
+            if (into.any { overlaps(it.box, box) }) continue
+            if (requireScript && !isPlausible(language, line)) continue
             into += RawBlock(language, line, box)
         }
     }
@@ -591,13 +679,16 @@ object PageTranslator {
         )
         val recognizers = JSONArray()
         for (r in run.runs) {
-            val o = JSONObject().put("language", r.language).put("score", r.score)
-            if (r.error != null) o.put("error", r.error)
-            val text = r.text
-            if (text != null) {
-                o.put("fullText", text.text)
+            for (tileRun in r.tiles) {
+                val o = JSONObject().put("language", r.language).put("score", r.score)
+                o.put("tileTop", tileRun.top).put("tileHeight", tileRun.height)
+                if (tileRun.error != null) o.put("error", tileRun.error)
+                val text = tileRun.text
+                if (text != null) {
+                    o.put("fullText", text.text)
+                }
                 val blocks = JSONArray()
-                for (block in text.textBlocks) {
+                text?.textBlocks?.forEach { block ->
                     val bo = JSONObject().put("text", block.text)
                     block.boundingBox?.let { bo.put("rect", rectJson(it)) }
                     val lines = JSONArray()
@@ -617,8 +708,8 @@ object PageTranslator {
                     blocks.put(bo)
                 }
                 o.put("blocks", blocks)
+                recognizers.put(o)
             }
-            recognizers.put(o)
         }
         root.put("recognizers", recognizers)
         val raw = JSONArray()
