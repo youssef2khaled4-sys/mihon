@@ -305,6 +305,15 @@ class ReaderViewModel(
     private var incognitoMode: Boolean = false
     private val downloadAheadAmount = downloadPreferences.autoDownloadWhileReading.get()
 
+    // Declared before init on purpose: a collector started in init runs synchronously on
+    // Dispatchers.Main.immediate while the ViewModel is still being constructed, so every field it
+    // touches has to be initialised above it. Declared below init, this was null and opening a
+    // chapter crashed.
+    private val _translationShown = MutableStateFlow(false)
+
+    /** Whether the page on screen is showing the translated image rather than the original. */
+    val translationShown = _translationShown.asStateFlow()
+
     init {
         // To save state
         state.map { it.viewerChapters?.currChapter }
@@ -1032,11 +1041,6 @@ class ReaderViewModel(
     /** A translated page: the page image with the Arabic drawn on it. */
     private class TranslatedPage(val image: ByteArray)
 
-    private val _translationShown = MutableStateFlow(false)
-
-    /** Whether the page on screen is showing the translated image rather than the original. */
-    val translationShown = _translationShown.asStateFlow()
-
     /** Recently translated pages, so showing the translation again needs no second OCR pass. */
     private val translatedPages = object : LinkedHashMap<ReaderPage, TranslatedPage>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ReaderPage, TranslatedPage>?): Boolean {
@@ -1108,22 +1112,28 @@ class ReaderViewModel(
                 ?: "decodeStream رجع null"
             return TranslationOutcome.Failed("تعذّر فتح صورة الصفحة: $why", retryable = true)
         }
-        val result = runCatching { PageTranslator.translate(bitmap, onStatus) }
-            .getOrElse { e ->
-                return TranslationOutcome.Failed(
-                    "خطأ: ${e.javaClass.simpleName}: ${e.message}",
+        // This bitmap is ours: decoded from the page stream just above, never one of the image
+        // loader's. Release it here so a translation pass does not leave a full page bitmap behind.
+        return try {
+            val result = runCatching { PageTranslator.translate(bitmap, onStatus) }
+                .getOrElse { e ->
+                    return TranslationOutcome.Failed(
+                        "خطأ: ${e.javaClass.simpleName}: ${e.message}",
+                        retryable = true,
+                    )
+                }
+            if (result.blocks.isEmpty()) {
+                return TranslationOutcome.Failed(result.error ?: "مفيش كلام في الصفحة دي", result.retryable)
+            }
+            val image = PageTranslator.renderOverlay(bitmap, result.blocks)
+                ?: return TranslationOutcome.Failed(
+                    "تعذّر تجهيز صورة الترجمة",
                     retryable = true,
                 )
-            }
-        if (result.blocks.isEmpty()) {
-            return TranslationOutcome.Failed(result.error ?: "مفيش كلام في الصفحة دي", result.retryable)
+            TranslationOutcome.Done(image, result.note)
+        } finally {
+            bitmap.recycle()
         }
-        val image = PageTranslator.renderOverlay(bitmap, result.blocks)
-            ?: return TranslationOutcome.Failed(
-                "تعذّر تجهيز صورة الترجمة",
-                retryable = true,
-            )
-        return TranslationOutcome.Done(image, result.note)
     }
 
     private fun applyTranslation(page: ReaderPage, image: ByteArray) {
