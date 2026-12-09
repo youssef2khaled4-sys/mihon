@@ -204,7 +204,7 @@ baselineProfile {
 dependencies {
 
     // translation addition: on-device text recognition + Arabic translation, no provider key
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
     implementation("com.google.mlkit:translate:17.0.3")
     baselineProfile(projects.baselineProfile)
 
