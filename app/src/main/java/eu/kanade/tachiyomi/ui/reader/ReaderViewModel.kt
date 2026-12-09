@@ -1029,6 +1029,8 @@ class ReaderViewModel(
         val current = state.value
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
         viewModelScope.launch {
+            closeDialog()
+            eventChannel.send(Event.PageTranslationStatus("بقرا الصفحة..."))
             val result = withContext(Dispatchers.IO) {
                 if (page == null) {
                     PageTranslationResult(emptyList(), "مفيش صفحة حالية")
@@ -1047,19 +1049,22 @@ class ReaderViewModel(
                                 ?: "decodeStream رجع null"
                             PageTranslationResult(emptyList(), "تعذّر فتح صورة الصفحة: $why")
                         } else {
-                            runCatching { PageTranslator.translate(bitmap) }
+                            val onStatus: (String) -> Unit = { message ->
+                                eventChannel.trySend(Event.PageTranslationStatus(message))
+                            }
+                            runCatching { PageTranslator.translate(bitmap, onStatus) }
                                 .getOrElse { e ->
                                     PageTranslationResult(
                                         emptyList(),
                                         "خطأ: ${e.javaClass.simpleName}: ${e.message}",
+                                        retryable = true,
                                     )
                                 }
                         }
                     }
                 }
             }
-            closeDialog()
-            eventChannel.send(Event.PageTranslation(result.blocks, result.error))
+            eventChannel.send(Event.PageTranslation(result.blocks, result.error, result.retryable))
         }
     }
 
@@ -1176,7 +1181,10 @@ class ReaderViewModel(
         data class PageTranslation(
             val blocks: List<eu.kanade.presentation.reader.translation.TranslatedBlock>,
             val error: String?,
+            val retryable: Boolean = false,
         ) : Event
+
+        data class PageTranslationStatus(val message: String) : Event
     }
 }
 

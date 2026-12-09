@@ -22,7 +22,9 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.android.gms.tasks.Task
+import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.vision.common.InputImage
@@ -93,17 +95,49 @@ object PageTranslator {
     /** Below this many recognised characters the page is treated as having no text. */
     private const val MIN_TEXT = 8
 
+    /** Languages whose model is already downloaded in this process. */
+    private val modelsReady = HashSet<String>()
+
+    /**
+     * Downloads the translation model for [language] the first time it is needed, reporting progress
+     * so the reader can show what is happening. A failed download is cleaned up: the client is
+     * closed and the half-written model is deleted, so the next attempt starts clean instead of
+     * reusing a model ML Kit will refuse for the rest of the process.
+     */
+    private suspend fun ensureModel(language: String, onStatus: (String) -> Unit) {
+        if (modelsReady.contains(language)) return
+        onStatus("بنزّل موديل الترجمة العربي...")
+        val translator = translatorFor(language)
+        try {
+            translator.downloadModelIfNeeded().awaitResult()
+            modelsReady += language
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            runCatching { translator.close() }
+            translators.remove(language)
+            runCatching { deleteDownloadedModel(language) }
+            throw e
+        }
+    }
+
+    private suspend fun deleteDownloadedModel(language: String) {
+        val model = TranslateRemoteModel.Builder(language).build()
+        RemoteModelManager.getInstance().deleteDownloadedModel(model).awaitResult()
+    }
+
     /** What one page produced: the Arabic blocks, and the reason when there are none. */
     data class PageTranslationResult(
         val blocks: List<TranslatedBlock>,
         val error: String? = null,
+        val retryable: Boolean = false,
     )
 
     /**
      * Recognises the page with every script at once and keeps whichever found the most text, so an
      * unlabelled manhwa page is read correctly with one tap: Korean, Japanese, Chinese or Latin.
      */
-    suspend fun translate(bitmap: Bitmap): PageTranslationResult {
+    suspend fun translate(bitmap: Bitmap, onStatus: (String) -> Unit = {}): PageTranslationResult {
         val width = bitmap.width.coerceAtLeast(1).toFloat()
         val height = bitmap.height.coerceAtLeast(1).toFloat()
         val image = InputImage.fromBitmap(bitmap, 0)
@@ -134,6 +168,19 @@ object PageTranslator {
         }
         if (best.third < MIN_TEXT) return PageTranslationResult(emptyList())
 
+        try {
+            ensureModel(best.first, onStatus)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return PageTranslationResult(
+                blocks = emptyList(),
+                error = "موديل الترجمة مش متحمّل: ${e.javaClass.simpleName}: ${e.message}",
+                retryable = true,
+            )
+        }
+        onStatus("بترجم الصفحة...")
+
         val translator = try {
             translatorFor(best.first)
         } catch (e: CancellationException) {
@@ -142,6 +189,7 @@ object PageTranslator {
             return PageTranslationResult(
                 blocks = emptyList(),
                 error = "محرّك الترجمة لم يبدأ: ${e.javaClass.simpleName}: ${e.message}",
+                retryable = true,
             )
         }
 
@@ -177,7 +225,7 @@ object PageTranslator {
         } else {
             null
         }
-        return PageTranslationResult(out, error)
+        return PageTranslationResult(out, error, retryable = error != null)
     }
 }
 
@@ -213,9 +261,15 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
     addOnCanceledListener { cont.cancel() }
 }
 
-/** The Arabic text of the page, in reading order. */
+/** The Arabic text of the page, in reading order, with the download progress and the failure reason. */
 @Composable
-fun PageTranslationDialog(blocks: List<TranslatedBlock>, error: String?, onDismiss: () -> Unit) {
+fun PageTranslationDialog(
+    blocks: List<TranslatedBlock>,
+    status: String?,
+    error: String?,
+    onRetry: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
@@ -224,16 +278,22 @@ fun PageTranslationDialog(blocks: List<TranslatedBlock>, error: String?, onDismi
         title = { Text("ترجمة الصفحة") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (blocks.isEmpty()) {
-                    Text(error ?: "مفيش كلام في الصفحة دي")
-                } else {
-                    for (b in blocks) {
-                        Text(
-                            text = b.text,
-                            modifier = Modifier.padding(vertical = 4.dp),
-                            style = TextStyle(textDirection = TextDirection.Rtl),
-                        )
+                when {
+                    blocks.isNotEmpty() -> {
+                        for (b in blocks) {
+                            Text(
+                                text = b.text,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                style = TextStyle(textDirection = TextDirection.Rtl),
+                            )
+                        }
                     }
+                    status != null -> Text(status)
+                    error != null -> Text(error)
+                    else -> Text("مفيش كلام في الصفحة دي")
+                }
+                if (onRetry != null) {
+                    TextButton(onClick = onRetry) { Text("حاول تاني") }
                 }
             }
         },

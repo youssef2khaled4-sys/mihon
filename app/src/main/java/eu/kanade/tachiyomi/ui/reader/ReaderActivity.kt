@@ -162,6 +162,8 @@ class ReaderActivity : BaseActivity() {
     /** Set when a page has been translated; the dialog clears it. */
     private var translationBlocks by mutableStateOf<List<TranslatedBlock>?>(null)
     private var translationError by mutableStateOf<String?>(null)
+    private var translationStatus by mutableStateOf<String?>(null)
+    private var translationRetryable by mutableStateOf(false)
     private var readingModeToast: Toast? = null
     private val displayRefreshHost by lazy { DisplayRefreshHost(readerPreferences) }
     private val navigationOverlayState = ReaderNavigationOverlayState()
@@ -301,11 +303,30 @@ class ReaderActivity : BaseActivity() {
 
                 AppBars(state = state)
 
-                translationBlocks?.let { blocks ->
-                    PageTranslationDialog(blocks, translationError) {
-                        translationBlocks = null
-                        translationError = null
-                    }
+                val translated = translationBlocks
+                if (translated != null || translationStatus != null) {
+                    PageTranslationDialog(
+                        blocks = translated ?: emptyList(),
+                        status = translationStatus,
+                        error = translationError,
+                        onRetry = if (translationRetryable) {
+                            {
+                                translationBlocks = null
+                                translationError = null
+                                translationStatus = null
+                                translationRetryable = false
+                                viewModel.translatePage()
+                            }
+                        } else {
+                            null
+                        },
+                        onDismiss = {
+                            translationBlocks = null
+                            translationError = null
+                            translationStatus = null
+                            translationRetryable = false
+                        },
+                    )
                 }
             }
 
@@ -436,6 +457,11 @@ class ReaderActivity : BaseActivity() {
                     is ReaderViewModel.Event.PageTranslation -> {
                         translationBlocks = event.blocks
                         translationError = event.error
+                        translationStatus = null
+                        translationRetryable = event.retryable
+                    }
+                    is ReaderViewModel.Event.PageTranslationStatus -> {
+                        translationStatus = event.message
                     }
                 }
             }
