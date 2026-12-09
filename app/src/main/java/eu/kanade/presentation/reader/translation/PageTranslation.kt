@@ -27,7 +27,14 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -47,25 +54,72 @@ data class TranslatedBlock(
  */
 object PageTranslator {
 
-    private val recognizer by lazy {
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    /** One recogniser per script, each tagged with the ML Kit translation source language it implies. */
+    private class Recognizer(val language: String, val client: TextRecognizer)
+
+    private val recognizers: List<Recognizer> by lazy {
+        listOf(
+            Recognizer(TranslateLanguage.ENGLISH, TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)),
+            Recognizer(
+                TranslateLanguage.JAPANESE,
+                TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build()),
+            ),
+            Recognizer(
+                TranslateLanguage.CHINESE,
+                TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()),
+            ),
+            Recognizer(
+                TranslateLanguage.KOREAN,
+                TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()),
+            ),
+        )
     }
 
-    private val translator by lazy {
+    private val translators = HashMap<String, com.google.mlkit.nl.translate.Translator>()
+
+    private fun translatorFor(language: String): com.google.mlkit.nl.translate.Translator = translators.getOrPut(
+        language,
+    ) {
         Translation.getClient(
             TranslatorOptions.Builder()
-                .setSourceLanguage(TranslateLanguage.ENGLISH)
+                .setSourceLanguage(language)
                 .setTargetLanguage(TranslateLanguage.ARABIC)
                 .build(),
         )
     }
 
+    /** Below this many recognised characters the page is treated as having no text. */
+    private const val MIN_TEXT = 8
+
+    /**
+     * Recognises the page with every script at once and keeps whichever found the most text, so an
+     * unlabelled manhwa page is read correctly with one tap: Korean, Japanese, Chinese or Latin.
+     */
     suspend fun translate(bitmap: Bitmap): List<TranslatedBlock> {
         val width = bitmap.width.coerceAtLeast(1).toFloat()
         val height = bitmap.height.coerceAtLeast(1).toFloat()
-        val recognized = recognizer.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
+        val image = InputImage.fromBitmap(bitmap, 0)
+        val results = coroutineScope {
+            recognizers
+                .map { r ->
+                    async {
+                        val text = runCatching { r.client.process(image).awaitResult() }.getOrNull()
+                        if (text == null) {
+                            null
+                        } else {
+                            val score = text.textBlocks.sumOf { b -> b.lines.sumOf { it.text.trim().length } }
+                            Triple(r.language, text, score)
+                        }
+                    }
+                }
+                .awaitAll()
+        }
+        val best = results.filterNotNull().maxByOrNull { it.third } ?: return emptyList()
+        if (best.third < MIN_TEXT) return emptyList()
+
+        val translator = runCatching { translatorFor(best.first) }.getOrNull() ?: return emptyList()
         val out = ArrayList<TranslatedBlock>()
-        for (block in recognized.textBlocks) {
+        for (block in best.second.textBlocks) {
             val box = block.boundingBox ?: continue
             val raw = block.lines.joinToString(" ") { it.text }.trim()
             if (raw.isEmpty()) continue
