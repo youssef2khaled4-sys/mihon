@@ -131,18 +131,18 @@ object PageTranslator {
     }
 
     /**
-     * What one page produced: the Arabic blocks, the reason when there are none, and how many
-     * pieces of recognised text could not be translated and were left as they were.
+     * What one page produced: the Arabic blocks, the reason when there are none, and a note naming
+     * whatever could not be translated and why.
      */
     data class PageTranslationResult(
         val blocks: List<TranslatedBlock>,
         val error: String? = null,
         val retryable: Boolean = false,
-        val skipped: Int = 0,
+        val note: String? = null,
     )
 
     /** A piece of recognised text with the language of the recogniser that found it. */
-    private class RawBlock(val language: String, val text: String, val box: Rect)
+    private class RawBlock(val language: String, var text: String, var box: Rect)
 
     /**
      * Recognises the page with every script at once, translates what it found, and keeps each piece
@@ -182,42 +182,28 @@ object PageTranslator {
         if (primary.third < MIN_TEXT) return PageTranslationResult(emptyList())
 
         val raw = ArrayList<RawBlock>()
-        var unplaceable = 0
-        for (block in primary.second.textBlocks) {
-            val box = block.boundingBox
-            if (box == null) {
-                unplaceable++
-                continue
-            }
-            val line = block.lines.joinToString(" ") { it.text }.trim()
-            if (line.isEmpty()) continue
-            raw += RawBlock(primary.first, line, box)
-        }
+        val unplaceable = ArrayList<String>()
+        collect(primary.first, primary.second, raw, unplaceable)
         // The other scripts only add what the winning one missed, and only when they found enough
         // text of their own that it is unlikely to be noise from the wrong script.
         val secondaryFloor = (primary.third / 3).coerceAtLeast(MIN_TEXT)
         for ((language, text, score) in found.drop(1)) {
             if (score < secondaryFloor) continue
-            for (block in text.textBlocks) {
-                val box = block.boundingBox
-                if (box == null) {
-                    unplaceable++
-                    continue
-                }
-                val line = block.lines.joinToString(" ") { it.text }.trim()
-                if (line.length < 3) continue
-                if (raw.any { overlaps(it.box, box) }) continue
-                raw += RawBlock(language, line, box)
+            val extra = ArrayList<RawBlock>()
+            collect(language, text, extra, unplaceable)
+            for (block in extra) {
+                if (raw.any { overlaps(it.box, block.box) }) continue
+                raw += block
             }
         }
         if (raw.isEmpty()) return PageTranslationResult(emptyList())
 
+        val units = mergeBubbles(raw)
         val out = ArrayList<TranslatedBlock>()
         val failures = ArrayList<String>()
-        var skipped = 0
-        for (block in raw) {
+        for (unit in units) {
             try {
-                ensureModel(block.language, onStatus)
+                ensureModel(unit.language, onStatus)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -228,17 +214,17 @@ object PageTranslator {
                 )
             }
             onStatus("بترجم الصفحة...")
-            val arabic = translateBlock(block.language, block.text, failures)
+            val arabic = translateBlock(unit.language, unit.text, failures)
             if (arabic.isNullOrBlank()) {
-                skipped++
+                failures += "«${unit.text.take(28)}»"
                 continue
             }
             out += TranslatedBlock(
                 text = arabic,
-                left = block.box.left / width,
-                top = block.box.top / height,
-                right = block.box.right / width,
-                bottom = block.box.bottom / height,
+                left = unit.box.left / width,
+                top = unit.box.top / height,
+                right = unit.box.right / width,
+                bottom = unit.box.bottom / height,
             )
         }
         val error = if (out.isEmpty()) {
@@ -250,8 +236,76 @@ object PageTranslator {
             blocks = out,
             error = error,
             retryable = out.isEmpty(),
-            skipped = skipped + unplaceable,
+            note = if (out.isEmpty()) null else skippedNote(unplaceable, failures),
         )
+    }
+
+    /** Collects one recogniser's blocks, with the box of each block or of the lines inside it. */
+    private fun collect(
+        language: String,
+        text: MlKitText,
+        into: MutableList<RawBlock>,
+        unplaceable: MutableList<String>,
+    ) {
+        for (block in text.textBlocks) {
+            val line = block.lines.joinToString(" ") { it.text }.trim()
+            val box = boxOf(block)
+            if (box == null) {
+                if (line.isNotEmpty()) unplaceable += line
+                continue
+            }
+            if (line.isEmpty()) continue
+            into += RawBlock(language, line, box)
+        }
+    }
+
+    /**
+     * The box to paint: the block's own box, or the union of its lines' boxes when ML Kit gives the
+     * block none, or of its words' boxes when the lines have none either. Painting only part of a
+     * bubble leaves the original text showing around the Arabic, so this never returns a line box
+     * for a block that spans several lines.
+     */
+    private fun boxOf(block: MlKitText.TextBlock): Rect? {
+        block.boundingBox?.let { return Rect(it) }
+        val lines = block.lines.mapNotNull { it.boundingBox }
+        if (lines.isNotEmpty()) return union(lines)
+        val words = block.lines.flatMap { it.elements }.mapNotNull { it.boundingBox }
+        return if (words.isEmpty()) null else union(words)
+    }
+
+    private fun union(rects: List<Rect>): Rect {
+        val out = Rect(rects.first())
+        for (rect in rects.drop(1)) out.union(rect)
+        return out
+    }
+
+    /**
+     * Joins blocks that are really one bubble. ML Kit often returns a block per line, and painting
+     * each of those on its own leaves the rest of the bubble in English, so blocks that line up
+     * horizontally and sit close together vertically become one unit with one box and one
+     * translation.
+     */
+    private fun mergeBubbles(blocks: List<RawBlock>): List<RawBlock> {
+        val out = ArrayList<RawBlock>()
+        for (block in blocks.sortedWith(compareBy({ it.box.top }, { it.box.left }))) {
+            val host = out.lastOrNull { it.language == block.language && sameBubble(it.box, block.box) }
+            if (host == null) {
+                out += RawBlock(block.language, block.text, Rect(block.box))
+            } else {
+                host.text = host.text + " " + block.text
+                host.box.union(block.box)
+            }
+        }
+        return out
+    }
+
+    private fun sameBubble(a: Rect, b: Rect): Boolean {
+        val overlap = min(a.right, b.right) - max(a.left, b.left)
+        val narrower = min(a.width(), b.width()).coerceAtLeast(1)
+        if (overlap < 0.5f * narrower) return false
+        val gap = b.top - a.bottom
+        val shorter = min(a.height(), b.height()).coerceAtLeast(1)
+        return gap <= max(6f, 0.6f * shorter)
     }
 
     /** One block, tried twice: a single dropped request should not cost a whole bubble. */
@@ -280,10 +334,24 @@ object PageTranslator {
         return (w * h) / area > 0.4f
     }
 
+    /** Names what was left alone, so nothing disappears without a word. */
+    private fun skippedNote(unplaceable: List<String>, failures: List<String>): String? {
+        val parts = ArrayList<String>()
+        if (unplaceable.isNotEmpty()) {
+            parts += "${unplaceable.size} فقرة من غير مكان"
+        }
+        if (failures.isNotEmpty()) {
+            parts += "${failures.size} فقرة فشلت ترجمتها: " + failures.take(2).joinToString(" / ")
+        }
+        return if (parts.isEmpty()) null else "سيبنا " + parts.joinToString("، ")
+    }
+
     /**
      * Draws every Arabic block over the region its original text came from and returns the page as
      * PNG bytes. The bubble keeps its own colour: the fill is sampled from the page just outside the
-     * text box, so the result looks the same on a white bubble and on a dark one.
+     * text box, so the result looks the same on a white bubble and on a dark one. The Arabic wraps
+     * and shrinks until it fits, and the fill grows with it, so no word is cut and no original text
+     * shows through.
      */
     fun renderOverlay(page: Bitmap, blocks: List<TranslatedBlock>): ByteArray? {
         val out = page.copy(Bitmap.Config.ARGB_8888, true) ?: return null
@@ -297,7 +365,7 @@ object PageTranslator {
                 (b.right * width).coerceIn(0f, width),
                 (b.bottom * height).coerceIn(0f, height),
             )
-            if (rect.width() < 6f || rect.height() < 6f) continue
+            if (rect.width() < 4f || rect.height() < 4f) continue
             drawBlock(canvas, page, rect, b.text)
         }
         val bytes = ByteArrayOutputStream()
@@ -307,8 +375,30 @@ object PageTranslator {
     private fun drawBlock(canvas: Canvas, page: Bitmap, rect: RectF, text: String) {
         val background = sampleBackground(page, rect)
         val dark = luminance(background) < 0.5f
-        val pad = (min(rect.width(), rect.height()) * 0.12f).coerceAtLeast(3f)
-        val box = RectF(rect.left - pad, rect.top - pad, rect.right + pad, rect.bottom + pad)
+        val pad = (min(rect.width(), rect.height()) * 0.10f).coerceAtLeast(3f)
+        var box = RectF(rect.left - pad, rect.top - pad, rect.right + pad, rect.bottom + pad)
+
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (dark) Color.WHITE else Color.BLACK
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val availableWidth = (box.width() - 2 * pad).toInt().coerceAtLeast(8)
+        var size = min(box.height() * 0.9f, box.width() * 0.5f).coerceAtLeast(9f)
+        var layout = layoutOf(text, paint, size, availableWidth)
+        while (size > 7f && layout.height > box.height() - 2 * pad) {
+            size *= 0.9f
+            layout = layoutOf(text, paint, size, availableWidth)
+        }
+        // A long line in a tight bubble would still be too tall: grow the fill downwards instead of
+        // cutting a word, keeping the whole thing on the page.
+        if (layout.height > box.height() - 2 * pad) {
+            val needed = layout.height + 2 * pad
+            val top = box.centerY() - needed / 2f
+            val bottom = top + needed
+            box = RectF(box.left, top.coerceAtLeast(0f), box.right, bottom.coerceAtMost(page.height.toFloat()))
+        }
+
         val radius = (pad * 1.4f).coerceAtLeast(4f)
         canvas.drawRoundRect(
             box,
@@ -319,32 +409,22 @@ object PageTranslator {
                 isAntiAlias = true
             },
         )
-
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.WHITE else Color.BLACK
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        val availableWidth = (box.width() - 2 * pad).toInt().coerceAtLeast(8)
-        var size = (box.height() * 0.9f).coerceAtLeast(9f)
-        var layout: StaticLayout? = null
-        while (size >= 7f) {
-            paint.textSize = size
-            val candidate = StaticLayout.Builder
-                .obtain(text, 0, text.length, paint, availableWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setTextDirection(TextDirectionHeuristics.RTL)
-                .setIncludePad(false)
-                .build()
-            layout = candidate
-            if (candidate.height <= box.height() - 2 * pad) break
-            size *= 0.88f
-        }
-        val drawn = layout ?: return
         canvas.save()
-        canvas.translate(box.left + pad, box.centerY() - drawn.height / 2f)
-        drawn.draw(canvas)
+        canvas.translate(box.left + pad, box.centerY() - layout.height / 2f)
+        layout.draw(canvas)
         canvas.restore()
+    }
+
+    private fun layoutOf(text: String, paint: TextPaint, size: Float, width: Int): StaticLayout {
+        paint.textSize = size
+        return StaticLayout.Builder
+            .obtain(text, 0, text.length, paint, width)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setTextDirection(TextDirectionHeuristics.RTL)
+            .setIncludePad(false)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+            .build()
     }
 
     /** The colour of the page just outside the text box, which is the bubble's own background. */
@@ -392,8 +472,8 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
 }
 
 /**
- * The translation's progress or its failure. The Arabic itself is drawn on the page, so there is
- * nothing to list here; the retry button appears when running it again could work.
+ * The translation's progress, its failure, or what it left alone. The Arabic itself is drawn on the
+ * page, so there is nothing to list here.
  */
 @Composable
 fun PageTranslationDialog(

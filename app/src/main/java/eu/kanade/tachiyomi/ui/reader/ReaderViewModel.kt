@@ -321,6 +321,12 @@ class ReaderViewModel(
             }
             .launchIn(viewModelScope)
 
+        // The button says what the next tap does, so it follows the page that is on screen.
+        state.map { it.currentPage }
+            .distinctUntilChanged()
+            .onEach { _translationShown.value = false }
+            .launchIn(viewModelScope)
+
         if (hasValidArgs) {
             viewModelScope.launch { init() }
         }
@@ -1026,6 +1032,11 @@ class ReaderViewModel(
     /** A translated page: the page image with the Arabic drawn on it. */
     private class TranslatedPage(val image: ByteArray)
 
+    private val _translationShown = MutableStateFlow(false)
+
+    /** Whether the page on screen is showing the translated image rather than the original. */
+    val translationShown = _translationShown.asStateFlow()
+
     /** Recently translated pages, so showing the translation again needs no second OCR pass. */
     private val translatedPages = object : LinkedHashMap<ReaderPage, TranslatedPage>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ReaderPage, TranslatedPage>?): Boolean {
@@ -1034,7 +1045,7 @@ class ReaderViewModel(
     }
 
     private sealed interface TranslationOutcome {
-        class Done(val image: ByteArray, val skipped: Int) : TranslationOutcome
+        class Done(val image: ByteArray, val note: String?) : TranslationOutcome
         class Failed(val error: String, val retryable: Boolean) : TranslationOutcome
     }
 
@@ -1048,7 +1059,7 @@ class ReaderViewModel(
         viewModelScope.launch {
             closeDialog()
             if (page == null) {
-                eventChannel.send(Event.PageTranslation("مفيش صفحة حالية", retryable = false, skipped = 0))
+                eventChannel.send(Event.PageTranslation("مفيش صفحة حالية"))
                 return@launch
             }
             translatedPages[page]?.let { cached ->
@@ -1061,14 +1072,13 @@ class ReaderViewModel(
             }
             when (val outcome = withContext(Dispatchers.IO) { translateAndRender(page, onStatus) }) {
                 is TranslationOutcome.Failed -> {
-                    eventChannel.send(Event.PageTranslation(outcome.error, outcome.retryable, skipped = 0))
+                    eventChannel.send(Event.PageTranslation(outcome.error, outcome.retryable))
                 }
                 is TranslationOutcome.Done -> {
                     translatedPages[page] = TranslatedPage(outcome.image)
                     applyTranslation(page, outcome.image)
-                    // A null message closes the dialog; only a leftover block is worth reporting.
-                    val message = if (outcome.skipped > 0) "${outcome.skipped} فقرة سيبناها بالأصل" else null
-                    eventChannel.send(Event.PageTranslation(message, retryable = false, skipped = outcome.skipped))
+                    // A null message closes the dialog; a note names whatever was left alone.
+                    eventChannel.send(Event.PageTranslation(outcome.note))
                 }
             }
         }
@@ -1080,6 +1090,7 @@ class ReaderViewModel(
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
         if (translatedPages[page] == null) return
         page.translatedStream = null
+        _translationShown.value = false
         reloadPage(page)
     }
 
@@ -1112,11 +1123,12 @@ class ReaderViewModel(
                 "تعذّر تجهيز صورة الترجمة",
                 retryable = true,
             )
-        return TranslationOutcome.Done(image, result.skipped)
+        return TranslationOutcome.Done(image, result.note)
     }
 
     private fun applyTranslation(page: ReaderPage, image: ByteArray) {
         page.translatedStream = { ByteArrayInputStream(image) }
+        _translationShown.value = true
         reloadPage(page)
     }
 
@@ -1243,9 +1255,8 @@ class ReaderViewModel(
         data class CopyImage(val uri: Uri) : Event
 
         data class PageTranslation(
-            val error: String?,
+            val message: String?,
             val retryable: Boolean = false,
-            val skipped: Int = 0,
         ) : Event
 
         data class PageTranslationStatus(val message: String) : Event
