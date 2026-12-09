@@ -19,6 +19,34 @@ object ArabicGuard {
 
     private fun phrase(text: String) = Regex(text, RegexOption.IGNORE_CASE)
 
+    /**
+     * The reader's own mapping for the word for a deity, applied before any softening: إله / الإله /
+     * إلهة / الإلهة become الحاكم and the plural آلهة / الآلهة becomes الحكام, with attached forms
+     * following (إلهها، آلهتهم). A leading و / ف / ب / ل / ك stays attached and the rest of the
+     * sentence is left alone.
+     */
+    private val deityPattern = Regex(
+        "(?<![\\p{L}\\p{M}])([وفبكل]{0,2})(ا?ل)?(إله|آله)" +
+            "(?:ة|تها|تهم|تهن|تهما|تكم|تكن|تنا|ته|ها|هم|هن|هما|كم|كن|نا|ه)?" +
+            "(?![\\p{L}\\p{M}])",
+    )
+
+    private fun deity(text: String): String = deityPattern.replace(text) { match ->
+        val prefix = match.groupValues[1]
+        val article = match.groupValues[2]
+        val replacement = if (match.groupValues[3] == "آله") "الحكام" else "الحاكم"
+        val bare = replacement.removePrefix("ال")
+        val lams = prefix.reversed().takeWhile { it == 'ل' }.length
+        // Keep the junction with the article or the preposition intact: الإله، لإله، للإله، وللإله.
+        when {
+            article == "ال" -> prefix + replacement
+            article == "ل" -> prefix + "ل" + bare
+            lams == 0 -> prefix + replacement
+            lams == 1 -> prefix + "ل" + bare
+            else -> prefix + bare
+        }
+    }
+
     /** Blasphemy: curses built on God, religion or prophets. */
     private val blasphemy = listOf(
         Rule(phrase("(لعنة|لعنات|تبا|تبًا|سحقا|سحقًا)\\s*(الله|الرب)"), "للأسف", heavy = true),
@@ -62,8 +90,9 @@ object ArabicGuard {
     )
 
     fun clean(text: String): Cleaned {
-        var out = text
-        var changed = false
+        val afterDeity = deity(text)
+        var out = afterDeity
+        var changed = afterDeity != text
         var flagged = false
         for (rule in rules) {
             if (rule.pattern.containsMatchIn(out)) {
