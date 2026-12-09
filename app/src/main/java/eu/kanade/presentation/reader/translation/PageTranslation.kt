@@ -43,7 +43,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlin.math.absWithException
 import kotlin.math.max
 import kotlin.math.min
 import com.google.mlkit.vision.text.Text as MlKitText
@@ -106,6 +107,9 @@ object PageTranslator {
 
     /** Tiles overlap so a line cut by a boundary is still read whole in one of them. */
     private const val TILE_OVERLAP = 160
+
+    /** Smallest readable text, as a fraction of the page width, so a phone screen still shows it. */
+    private const val MIN_FONT_FRACTION = 0.015f
 
     /** Languages whose model is already downloaded in this process. */
     private val modelsReady = HashSet<String>()
@@ -352,9 +356,9 @@ object PageTranslator {
         val units = mergeBubbles(raw)
         val out = ArrayList<TranslatedBlock>()
         val failures = ArrayList<String>()
-        for (unit in units) {
+        for (language in units.map { it.language }.distinct()) {
             try {
-                ensureModel(unit.language, onStatus)
+                ensureModel(language, onStatus)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -371,8 +375,11 @@ object PageTranslator {
                     units = units,
                 )
             }
-            onStatus("بترجم الصفحة...")
-            val arabic = translateBlock(unit.language, unit.text, failures)
+        }
+        onStatus("بترجم الصفحة...")
+        val translated = translateScene(units, failures)
+        for ((index, unit) in units.withIndex()) {
+            val arabic = translated[index]
             if (arabic.isNullOrBlank()) {
                 failures += "«${unit.text.take(28)}»"
                 continue
@@ -488,6 +495,40 @@ object PageTranslator {
         return horizontalOverlap >= 0.15f * narrower && verticalGap <= 2.5f * shorter
     }
 
+    /**
+     * Translates the page as one scene: every line of a language goes to the model in a single
+     * request, in reading order, so a line is translated with the lines around it instead of on its
+     * own. The reply is split back per line and the count is checked; when the model does not give
+     * back exactly one line per input line, that language falls back to one line at a time, so a
+     * missing or extra line can never shift a translation onto the wrong bubble.
+     */
+    private suspend fun translateScene(units: List<RawBlock>, failures: MutableList<String>): Map<Int, String> {
+        val result = HashMap<Int, String>()
+        val groups = units.withIndex().groupBy { it.value.language }
+        for ((language, group) in groups) {
+            val items = group.sortedBy { it.index }
+            val translator = translatorFor(language)
+            val scene = items.joinToString("\n") { it.value.text }
+            val lines = try {
+                translator.translate(scene).awaitResult().lines().map { it.trim() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failures += "${e.javaClass.simpleName}: ${e.message}"
+                null
+            }
+            if (lines != null && lines.size == items.size && lines.none { it.isEmpty() }) {
+                items.forEachIndexed { position, item -> result[item.index] = lines[position] }
+                continue
+            }
+            for (item in items) {
+                val arabic = translateBlock(language, item.value.text, failures)
+                if (!arabic.isNullOrBlank()) result[item.index] = arabic
+            }
+        }
+        return result
+    }
+
     /** One block, tried twice: a single dropped request should not cost a whole bubble. */
     private suspend fun translateBlock(language: String, text: String, failures: MutableList<String>): String? {
         val translator = translatorFor(language)
@@ -557,46 +598,51 @@ object PageTranslator {
         return if (out.compress(Bitmap.CompressFormat.PNG, 100, bytes)) bytes.toByteArray() else null
     }
 
+    /**
+     * Paints one translated block. The Arabic is wrapped to the block's width, shrunk until it fits
+     * the block with a small inset, never below a readable size, and the painted area grows into the
+     * bubble's own colour rather than onto the artwork. Whatever is left over is clipped, so no text
+     * can ever land outside the painted area.
+     */
     private fun drawBlock(canvas: Canvas, page: Bitmap, rect: RectF, text: String): PaintedBlock? {
-        val background = sampleBackground(page, rect)
-        val dark = luminance(background) < 0.5f
-        val pad = (min(rect.width(), rect.height()) * 0.10f).coerceAtLeast(3f)
-        var box = RectF(rect.left - pad, rect.top - pad, rect.right + pad, rect.bottom + pad)
+        if (rect.width() < 6f || rect.height() < 6f) return null
+        val paper = sampleBackground(page, rect)
+        val dark = luminance(paper) < 0.5f
+        val inset = (min(rect.width(), rect.height()) * 0.04f).coerceIn(2f, 12f)
+
+        // Grow into the bubble first: only over pixels that are the bubble's own colour, so the fill
+        // stops at the bubble's outline instead of climbing onto the drawing.
+        val box = growWithinPaper(page, RectF(rect), paper, maxOf(rect.height() * 0.6f, 24f))
 
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (dark) Color.WHITE else Color.BLACK
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT_BOLD
         }
-        val availableWidth = (box.width() - 2 * pad).toInt().coerceAtLeast(8)
-        var size = min(box.height() * 0.9f, box.width() * 0.5f).coerceAtLeast(9f)
-        var layout = layoutOf(text, paint, size, availableWidth)
-        while (size > 7f && layout.height > box.height() - 2 * pad) {
-            size *= 0.9f
-            layout = layoutOf(text, paint, size, availableWidth)
+        val maxWidth = (box.width() - 2 * inset).toInt().coerceAtLeast(16)
+        val minSize = maxOf(10f, page.width * MIN_FONT_FRACTION)
+        var size = min(box.height() * 0.9f, box.width() * 0.45f).coerceAtLeast(minSize)
+        var layout = layoutOf(text, paint, size, maxWidth)
+        while (size > minSize && layout.height > box.height() - 2 * inset) {
+            size = maxOf(minSize, size * 0.9f)
+            layout = layoutOf(text, paint, size, maxWidth)
         }
-        val fits = layout.height <= box.height() - 2 * pad
-        // A long line in a tight bubble would still be too tall: grow the fill downwards instead of
-        // cutting a word, keeping the whole thing on the page.
-        if (layout.height > box.height() - 2 * pad) {
-            val needed = layout.height + 2 * pad
-            val top = box.centerY() - needed / 2f
-            val bottom = top + needed
-            box = RectF(box.left, top.coerceAtLeast(0f), box.right, bottom.coerceAtMost(page.height.toFloat()))
-        }
+        val fits = layout.height <= box.height() - 2 * inset
 
-        val radius = (pad * 1.4f).coerceAtLeast(4f)
+        val radius = maxOf(4f, inset * 1.4f)
         canvas.drawRoundRect(
             box,
             radius,
             radius,
             Paint().apply {
-                color = background
+                color = paper
                 isAntiAlias = true
             },
         )
         canvas.save()
-        canvas.translate(box.left + pad, box.centerY() - layout.height / 2f)
+        // Nothing may be drawn outside the painted area.
+        canvas.clipRect(box)
+        canvas.translate(box.left + inset, box.centerY() - layout.height / 2f)
         layout.draw(canvas)
         canvas.restore()
         return PaintedBlock(
@@ -609,6 +655,74 @@ object PageTranslator {
             lines = layout.lineCount,
             fits = fits,
         )
+    }
+
+    /** Whether a colour is close enough to the bubble's own to count as part of it. */
+    private fun nearPaper(color: Int, paper: Int, tolerance: Int = 26): Boolean {
+        return abs(Color.red(color) - Color.red(paper)) <= tolerance &&
+            abs(Color.green(color) - Color.green(paper)) <= tolerance &&
+            abs(Color.blue(color) - Color.blue(paper)) <= tolerance
+    }
+
+    /**
+     * Grows a box outwards while the pixels just outside it still look like the bubble, and stops at
+     * the bubble's outline. That is how the painted area can take more room without ever covering
+     * the artwork around the bubble.
+     */
+    private fun growWithinPaper(page: Bitmap, start: RectF, paper: Int, limit: Float): RectF {
+        val out = RectF(start)
+        val step = 2
+        fun rowIsPaper(y: Int): Boolean {
+            if (y < 0 || y >= page.height) return false
+            val left = out.left.toInt().coerceIn(0, page.width - 1)
+            val right = out.right.toInt().coerceIn(left + 1, page.width)
+            val stride = ((right - left) / 16).coerceAtLeast(1)
+            var hits = 0
+            var total = 0
+            var x = left
+            while (x < right) {
+                total++
+                if (nearPaper(page.getPixel(x, y), paper)) hits++
+                x += stride
+            }
+            return total > 0 && hits >= 0.8f * total
+        }
+        fun columnIsPaper(x: Int): Boolean {
+            if (x < 0 || x >= page.width) return false
+            val top = out.top.toInt().coerceIn(0, page.height - 1)
+            val bottom = out.bottom.toInt().coerceIn(top + 1, page.height)
+            val stride = ((bottom - top) / 16).coerceAtLeast(1)
+            var hits = 0
+            var total = 0
+            var y = top
+            while (y < bottom) {
+                total++
+                if (nearPaper(page.getPixel(x, y), paper)) hits++
+                y += stride
+            }
+            return total > 0 && hits >= 0.8f * total
+        }
+        var grown = 0
+        while (grown < limit && rowIsPaper((out.top - step).toInt())) {
+            out.top -= step
+            grown += step
+        }
+        grown = 0
+        while (grown < limit && rowIsPaper((out.bottom + step).toInt())) {
+            out.bottom += step
+            grown += step
+        }
+        grown = 0
+        while (grown < limit && columnIsPaper((out.left - step).toInt())) {
+            out.left -= step
+            grown += step
+        }
+        grown = 0
+        while (grown < limit && columnIsPaper((out.right + step).toInt())) {
+            out.right += step
+            grown += step
+        }
+        return out
     }
 
     private fun layoutOf(text: String, paint: TextPaint, size: Float, width: Int): StaticLayout {
