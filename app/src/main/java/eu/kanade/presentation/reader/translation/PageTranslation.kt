@@ -185,6 +185,8 @@ object PageTranslator {
         val raw: List<RawBlock> = emptyList(),
         val units: List<RawBlock> = emptyList(),
         val engine: String = "mlkit",
+        val guardChanged: Int = 0,
+        val guardFlagged: List<Int> = emptyList(),
     )
 
     /** One block as it was finally painted, for a debug export. */
@@ -425,14 +427,20 @@ object PageTranslator {
             engine = "device"
         }
         val finished = translated ?: emptyMap()
+        var guardChanged = 0
+        val guardFlagged = ArrayList<Int>()
         for ((index, unit) in units.withIndex()) {
             val arabic = finished[index]
             if (arabic.isNullOrBlank()) {
                 failures += "«${unit.text.take(28)}»"
                 continue
             }
+            // Every backend's output passes the guard: it rewrites, it never drops a line.
+            val guarded = ArabicGuard.clean(arabic)
+            if (guarded.changed) guardChanged++
+            if (guarded.flagged) guardFlagged += index
             out += TranslatedBlock(
-                text = arabic,
+                text = guarded.text,
                 left = unit.box.left / width.toFloat(),
                 top = unit.box.top / height.toFloat(),
                 right = unit.box.right / width.toFloat(),
@@ -457,6 +465,8 @@ object PageTranslator {
             raw = raw,
             units = units,
             engine = engine,
+            guardChanged = guardChanged,
+            guardFlagged = guardFlagged,
         )
     }
 
@@ -833,6 +843,12 @@ object PageTranslator {
         val root = JSONObject()
         root.put("page", JSONObject().put("width", run.pageWidth).put("height", run.pageHeight))
         root.put("engine", run.engine)
+        root.put(
+            "guard",
+            JSONObject()
+                .put("changed", run.guardChanged)
+                .put("flagged", JSONArray(run.guardFlagged)),
+        )
         root.put(
             "result",
             JSONObject()
