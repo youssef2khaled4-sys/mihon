@@ -80,6 +80,8 @@ import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
+import eu.kanade.presentation.reader.translation.PageTranslationDialog
+import eu.kanade.presentation.reader.translation.TranslatedBlock
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
@@ -158,9 +160,8 @@ class ReaderActivity : BaseActivity() {
     private var menuToggleToast: Toast? = null
 
     /** Set when a page has been translated; the dialog clears it. */
-    private var translationBlocks by mutableStateOf<List<eu.kanade.presentation.reader.translation.TranslatedBlock>?>(
-        null,
-    )
+    private var translationBlocks by mutableStateOf<List<TranslatedBlock>?>(null)
+    private var translationError by mutableStateOf<String?>(null)
     private var readingModeToast: Toast? = null
     private val displayRefreshHost by lazy { DisplayRefreshHost(readerPreferences) }
     private val navigationOverlayState = ReaderNavigationOverlayState()
@@ -301,8 +302,9 @@ class ReaderActivity : BaseActivity() {
                 AppBars(state = state)
 
                 translationBlocks?.let { blocks ->
-                    eu.kanade.presentation.reader.translation.PageTranslationDialog(blocks) {
+                    PageTranslationDialog(blocks, translationError) {
                         translationBlocks = null
+                        translationError = null
                     }
                 }
             }
@@ -433,6 +435,7 @@ class ReaderActivity : BaseActivity() {
                     }
                     is ReaderViewModel.Event.PageTranslation -> {
                         translationBlocks = event.blocks
+                        translationError = event.error
                     }
                 }
             }

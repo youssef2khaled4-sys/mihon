@@ -26,12 +26,14 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -91,49 +93,91 @@ object PageTranslator {
     /** Below this many recognised characters the page is treated as having no text. */
     private const val MIN_TEXT = 8
 
+    /** What one page produced: the Arabic blocks, and the reason when there are none. */
+    data class PageTranslationResult(
+        val blocks: List<TranslatedBlock>,
+        val error: String? = null,
+    )
+
     /**
      * Recognises the page with every script at once and keeps whichever found the most text, so an
      * unlabelled manhwa page is read correctly with one tap: Korean, Japanese, Chinese or Latin.
      */
-    suspend fun translate(bitmap: Bitmap): List<TranslatedBlock> {
+    suspend fun translate(bitmap: Bitmap): PageTranslationResult {
         val width = bitmap.width.coerceAtLeast(1).toFloat()
         val height = bitmap.height.coerceAtLeast(1).toFloat()
         val image = InputImage.fromBitmap(bitmap, 0)
-        val results = coroutineScope {
+        val runs = coroutineScope {
             recognizers
                 .map { r ->
-                    async {
-                        val text = runCatching { r.client.process(image).awaitResult() }.getOrNull()
-                        if (text == null) {
-                            null
-                        } else {
+                    async<Pair<Triple<String, Text, Int>?, String?>> {
+                        try {
+                            val text = r.client.process(image).awaitResult()
                             val score = text.textBlocks.sumOf { b -> b.lines.sumOf { it.text.trim().length } }
-                            Triple(r.language, text, score)
+                            Triple(r.language, text, score) to null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null to "${r.language}: ${e.javaClass.simpleName}: ${e.message}"
                         }
                     }
                 }
                 .awaitAll()
         }
-        val best = results.filterNotNull().maxByOrNull { it.third } ?: return emptyList()
-        if (best.third < MIN_TEXT) return emptyList()
+        val recognizerErrors = runs.mapNotNull { it.second }
+        val best = runs.mapNotNull { it.first }.maxByOrNull { it.third }
+        if (best == null) {
+            return PageTranslationResult(
+                blocks = emptyList(),
+                error = "التعرّف على النص فشل: " + recognizerErrors.joinToString(" | "),
+            )
+        }
+        if (best.third < MIN_TEXT) return PageTranslationResult(emptyList())
 
-        val translator = runCatching { translatorFor(best.first) }.getOrNull() ?: return emptyList()
+        val translator = try {
+            translatorFor(best.first)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return PageTranslationResult(
+                blocks = emptyList(),
+                error = "محرّك الترجمة لم يبدأ: ${e.javaClass.simpleName}: ${e.message}",
+            )
+        }
+
         val out = ArrayList<TranslatedBlock>()
+        val translateErrors = ArrayList<String>()
+        var paragraphs = 0
         for (block in best.second.textBlocks) {
             val box = block.boundingBox ?: continue
             val raw = block.lines.joinToString(" ") { it.text }.trim()
             if (raw.isEmpty()) continue
-            val arabic = runCatching { translator.translate(raw).awaitResult() }.getOrNull()
-            if (arabic.isNullOrBlank()) continue
-            out += TranslatedBlock(
-                text = arabic,
-                left = box.left / width,
-                top = box.top / height,
-                right = box.right / width,
-                bottom = box.bottom / height,
-            )
+            paragraphs++
+            try {
+                val arabic = translator.translate(raw).awaitResult()
+                if (arabic.isBlank()) {
+                    translateErrors += "نتيجة فاضية"
+                    continue
+                }
+                out += TranslatedBlock(
+                    text = arabic,
+                    left = box.left / width,
+                    top = box.top / height,
+                    right = box.right / width,
+                    bottom = box.bottom / height,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                translateErrors += "${e.javaClass.simpleName}: ${e.message}"
+            }
         }
-        return out
+        val error = if (out.isEmpty() && paragraphs > 0) {
+            "الترجمة فشلت لكل الفقرات: " + translateErrors.distinct().take(3).joinToString(" | ")
+        } else {
+            null
+        }
+        return PageTranslationResult(out, error)
     }
 }
 
@@ -171,7 +215,7 @@ private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine {
 
 /** The Arabic text of the page, in reading order. */
 @Composable
-fun PageTranslationDialog(blocks: List<TranslatedBlock>, onDismiss: () -> Unit) {
+fun PageTranslationDialog(blocks: List<TranslatedBlock>, error: String?, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
@@ -181,7 +225,7 @@ fun PageTranslationDialog(blocks: List<TranslatedBlock>, onDismiss: () -> Unit) 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (blocks.isEmpty()) {
-                    Text("مفيش كلام في الصفحة دي")
+                    Text(error ?: "مفيش كلام في الصفحة دي")
                 } else {
                     for (b in blocks) {
                         Text(

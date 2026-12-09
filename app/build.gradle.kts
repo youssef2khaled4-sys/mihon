@@ -37,8 +37,8 @@ android {
     defaultConfig {
         applicationId = "app.mihon"
 
-        versionCode = 40
-        versionName = "0.21.3-ar4"
+        versionCode = 41
+        versionName = "0.21.3-ar5"
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
@@ -204,10 +204,10 @@ baselineProfile {
 dependencies {
 
     // translation addition: on-device text recognition + Arabic translation, no provider key
-    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
-    implementation("com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2")
-    implementation("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.2")
-    implementation("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.2")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     implementation("com.google.mlkit:translate:17.0.3")
     baselineProfile(projects.baselineProfile)
 

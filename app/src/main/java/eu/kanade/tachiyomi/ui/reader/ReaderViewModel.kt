@@ -25,6 +25,8 @@ import eu.kanade.domain.manga.model.readingMode
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.presentation.reader.translation.PageTranslator
+import eu.kanade.presentation.reader.translation.PageTranslator.PageTranslationResult
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -1025,21 +1027,39 @@ class ReaderViewModel(
      */
     fun translatePage() {
         val current = state.value
-        val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
-        if (page.status != Page.State.Ready) return
-        val stream = page.stream ?: return
+        val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
         viewModelScope.launch {
-            val blocks = withContext(Dispatchers.IO) {
-                val bitmap = runCatching { stream()?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
-                if (bitmap == null) {
-                    emptyList()
+            val result = withContext(Dispatchers.IO) {
+                if (page == null) {
+                    PageTranslationResult(emptyList(), "مفيش صفحة حالية")
+                } else if (page.status != Page.State.Ready) {
+                    PageTranslationResult(emptyList(), "الصفحة مش جاهزة: ${page.status}")
                 } else {
-                    runCatching { eu.kanade.presentation.reader.translation.PageTranslator.translate(bitmap) }
-                        .getOrDefault(emptyList())
+                    val stream = page.stream
+                    if (stream == null) {
+                        PageTranslationResult(emptyList(), "مفيش ملف للصفحة دي")
+                    } else {
+                        val decoded = runCatching { stream()?.use { BitmapFactory.decodeStream(it) } }
+                        val bitmap = decoded.getOrNull()
+                        if (bitmap == null) {
+                            val why = decoded.exceptionOrNull()
+                                ?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                                ?: "decodeStream رجع null"
+                            PageTranslationResult(emptyList(), "تعذّر فتح صورة الصفحة: $why")
+                        } else {
+                            runCatching { PageTranslator.translate(bitmap) }
+                                .getOrElse { e ->
+                                    PageTranslationResult(
+                                        emptyList(),
+                                        "خطأ: ${e.javaClass.simpleName}: ${e.message}",
+                                    )
+                                }
+                        }
+                    }
                 }
             }
             closeDialog()
-            eventChannel.send(Event.PageTranslation(blocks))
+            eventChannel.send(Event.PageTranslation(result.blocks, result.error))
         }
     }
 
@@ -1153,7 +1173,10 @@ class ReaderViewModel(
         data class ShareImage(val uri: Uri, val page: ReaderPage) : Event
         data class CopyImage(val uri: Uri) : Event
 
-        data class PageTranslation(val blocks: List<eu.kanade.presentation.reader.translation.TranslatedBlock>) : Event
+        data class PageTranslation(
+            val blocks: List<eu.kanade.presentation.reader.translation.TranslatedBlock>,
+            val error: String?,
+        ) : Event
     }
 }
 
