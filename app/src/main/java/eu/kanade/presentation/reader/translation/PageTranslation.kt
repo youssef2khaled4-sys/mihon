@@ -39,6 +39,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -142,7 +144,42 @@ object PageTranslator {
     )
 
     /** A piece of recognised text with the language of the recogniser that found it. */
-    private class RawBlock(val language: String, var text: String, var box: Rect)
+    private class RawBlock(
+        val language: String,
+        var text: String,
+        var box: Rect,
+        val members: MutableList<Int> = ArrayList(),
+    )
+
+    /** One recogniser's turn at the page, kept whole so a debug export can show its raw geometry. */
+    private class RecognizerRun(
+        val language: String,
+        val score: Int,
+        val text: MlKitText?,
+        val error: String?,
+    )
+
+    /** What one page produced: the result, plus everything needed to explain it. */
+    private class Run(
+        val result: PageTranslationResult,
+        val pageWidth: Int,
+        val pageHeight: Int,
+        val runs: List<RecognizerRun> = emptyList(),
+        val raw: List<RawBlock> = emptyList(),
+        val units: List<RawBlock> = emptyList(),
+    )
+
+    /** One block as it was finally painted, for a debug export. */
+    data class PaintedBlock(
+        val text: String,
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val fontSize: Float,
+        val lines: Int,
+        val fits: Boolean,
+    )
 
     /**
      * Recognises the page with every script at once, translates what it found, and keeps each piece
@@ -150,7 +187,21 @@ object PageTranslator {
      * others still contribute where they found text of their own, so a Korean sound effect on an
      * English page is translated too.
      */
-    suspend fun translate(bitmap: Bitmap, onStatus: (String) -> Unit = {}): PageTranslationResult {
+    suspend fun translate(bitmap: Bitmap, onStatus: (String) -> Unit = {}): PageTranslationResult =
+        runPage(bitmap, onStatus).result
+
+    /**
+     * The page as JSON: the page size, every recogniser's raw block, line and word rects with their
+     * text, which raw blocks the merge grouped together, and the rect each painted block got.
+     */
+    suspend fun dumpJson(bitmap: Bitmap, onStatus: (String) -> Unit = {}): String {
+        val run = runPage(bitmap, onStatus)
+        val painted = ArrayList<PaintedBlock>()
+        runCatching { renderOverlay(bitmap, run.result.blocks, painted) }
+        return buildJson(run, painted)
+    }
+
+    private suspend fun runPage(bitmap: Bitmap, onStatus: (String) -> Unit = {}): Run {
         val width = bitmap.width.coerceAtLeast(1).toFloat()
         val height = bitmap.height.coerceAtLeast(1).toFloat()
         val image = InputImage.fromBitmap(bitmap, 0)
@@ -172,14 +223,28 @@ object PageTranslator {
                 .awaitAll()
         }
         val recognizerErrors = runs.mapNotNull { it.second }
+        val traced = runs.map { (found, error) ->
+            if (found == null) {
+                RecognizerRun("unknown", 0, null, error)
+            } else {
+                RecognizerRun(found.first, found.third, found.second, null)
+            }
+        }
         val found = runs.mapNotNull { it.first }.sortedByDescending { it.third }
         val primary = found.firstOrNull()
-            ?: return PageTranslationResult(
-                blocks = emptyList(),
-                error = "التعرّف على النص فشل: " + recognizerErrors.joinToString(" | "),
-                retryable = true,
+            ?: return Run(
+                result = PageTranslationResult(
+                    blocks = emptyList(),
+                    error = "التعرّف على النص فشل: " + recognizerErrors.joinToString(" | "),
+                    retryable = true,
+                ),
+                pageWidth = bitmap.width,
+                pageHeight = bitmap.height,
+                runs = traced,
             )
-        if (primary.third < MIN_TEXT) return PageTranslationResult(emptyList())
+        if (primary.third < MIN_TEXT) {
+            return Run(PageTranslationResult(emptyList()), bitmap.width, bitmap.height, traced)
+        }
 
         val raw = ArrayList<RawBlock>()
         val unplaceable = ArrayList<String>()
@@ -196,7 +261,10 @@ object PageTranslator {
                 raw += block
             }
         }
-        if (raw.isEmpty()) return PageTranslationResult(emptyList())
+        if (raw.isEmpty()) {
+            return Run(PageTranslationResult(emptyList()), bitmap.width, bitmap.height, traced, raw)
+        }
+        raw.forEachIndexed { index, block -> block.members += index }
 
         val units = mergeBubbles(raw)
         val out = ArrayList<TranslatedBlock>()
@@ -207,10 +275,17 @@ object PageTranslator {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                return PageTranslationResult(
-                    blocks = emptyList(),
-                    error = "موديل الترجمة مش متحمّل: ${e.javaClass.simpleName}: ${e.message}",
-                    retryable = true,
+                return Run(
+                    result = PageTranslationResult(
+                        blocks = emptyList(),
+                        error = "موديل الترجمة مش متحمّل: ${e.javaClass.simpleName}: ${e.message}",
+                        retryable = true,
+                    ),
+                    pageWidth = bitmap.width,
+                    pageHeight = bitmap.height,
+                    runs = traced,
+                    raw = raw,
+                    units = units,
                 )
             }
             onStatus("بترجم الصفحة...")
@@ -232,11 +307,18 @@ object PageTranslator {
         } else {
             null
         }
-        return PageTranslationResult(
-            blocks = out,
-            error = error,
-            retryable = out.isEmpty(),
-            note = if (out.isEmpty()) null else skippedNote(unplaceable, failures),
+        return Run(
+            result = PageTranslationResult(
+                blocks = out,
+                error = error,
+                retryable = out.isEmpty(),
+                note = if (out.isEmpty()) null else skippedNote(unplaceable, failures),
+            ),
+            pageWidth = bitmap.width,
+            pageHeight = bitmap.height,
+            runs = traced,
+            raw = raw,
+            units = units,
         )
     }
 
@@ -266,11 +348,13 @@ object PageTranslator {
      * for a block that spans several lines.
      */
     private fun boxOf(block: MlKitText.TextBlock): Rect? {
-        block.boundingBox?.let { return Rect(it) }
-        val lines = block.lines.mapNotNull { it.boundingBox }
-        if (lines.isNotEmpty()) return union(lines)
-        val words = block.lines.flatMap { it.elements }.mapNotNull { it.boundingBox }
-        return if (words.isEmpty()) null else union(words)
+        // Union of everything ML Kit gives us: a block box that only covers one line of a three-line
+        // bubble would paint a strip and leave the rest in English.
+        val rects = ArrayList<Rect>()
+        block.boundingBox?.let { rects += Rect(it) }
+        block.lines.forEach { line -> line.boundingBox?.let { rects += Rect(it) } }
+        block.lines.forEach { line -> line.elements.forEach { word -> word.boundingBox?.let { rects += Rect(it) } } }
+        return if (rects.isEmpty()) null else union(rects)
     }
 
     private fun union(rects: List<Rect>): Rect {
@@ -290,22 +374,30 @@ object PageTranslator {
         for (block in blocks.sortedWith(compareBy({ it.box.top }, { it.box.left }))) {
             val host = out.lastOrNull { it.language == block.language && sameBubble(it.box, block.box) }
             if (host == null) {
-                out += RawBlock(block.language, block.text, Rect(block.box))
+                out += RawBlock(block.language, block.text, Rect(block.box), ArrayList(block.members))
             } else {
                 host.text = host.text + " " + block.text
                 host.box.union(block.box)
+                host.members += block.members
             }
         }
         return out
     }
 
     private fun sameBubble(a: Rect, b: Rect): Boolean {
-        val overlap = min(a.right, b.right) - max(a.left, b.left)
-        val narrower = min(a.width(), b.width()).coerceAtLeast(1)
-        if (overlap < 0.5f * narrower) return false
-        val gap = b.top - a.bottom
         val shorter = min(a.height(), b.height()).coerceAtLeast(1)
-        return gap <= max(6f, 0.6f * shorter)
+        val narrower = min(a.width(), b.width()).coerceAtLeast(1)
+        val verticalOverlap = min(a.bottom, b.bottom) - max(a.top, b.top)
+        val horizontalOverlap = min(a.right, b.right) - max(a.left, b.left)
+        // Two pieces on the same line, like two words of one sentence.
+        if (verticalOverlap >= 0.5f * shorter) {
+            val horizontalGap = if (horizontalOverlap >= 0) 0f else -horizontalOverlap.toFloat()
+            return horizontalGap <= 0.8f * shorter
+        }
+        // Lines of one bubble: they share a column and sit a line or two apart. Generous on purpose,
+        // so a skewed or italicised bubble still comes out as one unit instead of one strip per line.
+        val verticalGap = if (verticalOverlap >= 0) 0f else -verticalOverlap.toFloat()
+        return horizontalOverlap >= 0.15f * narrower && verticalGap <= 2.5f * shorter
     }
 
     /** One block, tried twice: a single dropped request should not cost a whole bubble. */
@@ -353,7 +445,11 @@ object PageTranslator {
      * and shrinks until it fits, and the fill grows with it, so no word is cut and no original text
      * shows through.
      */
-    fun renderOverlay(page: Bitmap, blocks: List<TranslatedBlock>): ByteArray? {
+    fun renderOverlay(
+        page: Bitmap,
+        blocks: List<TranslatedBlock>,
+        painted: MutableList<PaintedBlock>? = null,
+    ): ByteArray? {
         val out = page.copy(Bitmap.Config.ARGB_8888, true) ?: return null
         val canvas = Canvas(out)
         val width = out.width.toFloat()
@@ -366,13 +462,14 @@ object PageTranslator {
                 (b.bottom * height).coerceIn(0f, height),
             )
             if (rect.width() < 4f || rect.height() < 4f) continue
-            drawBlock(canvas, page, rect, b.text)
+            val done = drawBlock(canvas, page, rect, b.text)
+            if (done != null) painted?.add(done)
         }
         val bytes = ByteArrayOutputStream()
         return if (out.compress(Bitmap.CompressFormat.PNG, 100, bytes)) bytes.toByteArray() else null
     }
 
-    private fun drawBlock(canvas: Canvas, page: Bitmap, rect: RectF, text: String) {
+    private fun drawBlock(canvas: Canvas, page: Bitmap, rect: RectF, text: String): PaintedBlock? {
         val background = sampleBackground(page, rect)
         val dark = luminance(background) < 0.5f
         val pad = (min(rect.width(), rect.height()) * 0.10f).coerceAtLeast(3f)
@@ -390,6 +487,7 @@ object PageTranslator {
             size *= 0.9f
             layout = layoutOf(text, paint, size, availableWidth)
         }
+        val fits = layout.height <= box.height() - 2 * pad
         // A long line in a tight bubble would still be too tall: grow the fill downwards instead of
         // cutting a word, keeping the whole thing on the page.
         if (layout.height > box.height() - 2 * pad) {
@@ -413,6 +511,16 @@ object PageTranslator {
         canvas.translate(box.left + pad, box.centerY() - layout.height / 2f)
         layout.draw(canvas)
         canvas.restore()
+        return PaintedBlock(
+            text = text,
+            left = box.left,
+            top = box.top,
+            right = box.right,
+            bottom = box.bottom,
+            fontSize = size,
+            lines = layout.lineCount,
+            fits = fits,
+        )
     }
 
     private fun layoutOf(text: String, paint: TextPaint, size: Float, width: Int): StaticLayout {
@@ -462,6 +570,97 @@ object PageTranslator {
 
     private fun luminance(color: Int): Float {
         return (0.299f * Color.red(color) + 0.587f * Color.green(color) + 0.114f * Color.blue(color)) / 255f
+    }
+
+    private fun rectJson(rect: Rect): JSONArray = JSONArray().put(
+        rect.left,
+    ).put(rect.top).put(rect.right).put(rect.bottom)
+
+    private fun rectJson(rect: RectF): JSONArray =
+        JSONArray().put(rect.left.toInt()).put(rect.top.toInt()).put(rect.right.toInt()).put(rect.bottom.toInt())
+
+    private fun buildJson(run: Run, painted: List<PaintedBlock>): String {
+        val root = JSONObject()
+        root.put("page", JSONObject().put("width", run.pageWidth).put("height", run.pageHeight))
+        root.put(
+            "result",
+            JSONObject()
+                .put("blocks", run.result.blocks.size)
+                .put("error", run.result.error ?: JSONObject.NULL)
+                .put("note", run.result.note ?: JSONObject.NULL),
+        )
+        val recognizers = JSONArray()
+        for (r in run.runs) {
+            val o = JSONObject().put("language", r.language).put("score", r.score)
+            if (r.error != null) o.put("error", r.error)
+            val text = r.text
+            if (text != null) {
+                o.put("fullText", text.text)
+                val blocks = JSONArray()
+                for (block in text.textBlocks) {
+                    val bo = JSONObject().put("text", block.text)
+                    block.boundingBox?.let { bo.put("rect", rectJson(it)) }
+                    val lines = JSONArray()
+                    for (line in block.lines) {
+                        val lo = JSONObject().put("text", line.text)
+                        line.boundingBox?.let { lo.put("rect", rectJson(it)) }
+                        val words = JSONArray()
+                        for (word in line.elements) {
+                            val wo = JSONObject().put("text", word.text)
+                            word.boundingBox?.let { wo.put("rect", rectJson(it)) }
+                            words.put(wo)
+                        }
+                        lo.put("words", words)
+                        lines.put(lo)
+                    }
+                    bo.put("lines", lines)
+                    blocks.put(bo)
+                }
+                o.put("blocks", blocks)
+            }
+            recognizers.put(o)
+        }
+        root.put("recognizers", recognizers)
+        val raw = JSONArray()
+        run.raw.forEachIndexed { index, block ->
+            raw.put(
+                JSONObject()
+                    .put("index", index)
+                    .put("language", block.language)
+                    .put("text", block.text)
+                    .put("rect", rectJson(block.box)),
+            )
+        }
+        root.put("raw", raw)
+        val units = JSONArray()
+        for (unit in run.units) {
+            val members = JSONArray()
+            unit.members.forEach { members.put(it) }
+            units.put(
+                JSONObject()
+                    .put("language", unit.language)
+                    .put("text", unit.text)
+                    .put("rect", rectJson(unit.box))
+                    .put("members", members),
+            )
+        }
+        root.put("units", units)
+        val paintedJson = JSONArray()
+        for (b in painted) {
+            paintedJson.put(
+                JSONObject()
+                    .put("text", b.text)
+                    .put(
+                        "rect",
+                        JSONArray().put(b.left.toInt()).put(b.top.toInt()).put(b.right.toInt()).put(b.bottom.toInt()),
+                    )
+                    .put("fontSize", b.fontSize.toDouble())
+                    .put("lines", b.lines)
+                    .put("fits", b.fits),
+            )
+        }
+        root.put("painted", paintedJson)
+        return root.toString(2)
     }
 }
 

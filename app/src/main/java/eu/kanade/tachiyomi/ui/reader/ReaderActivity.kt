@@ -86,6 +86,7 @@ import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
 import eu.kanade.presentation.reader.translation.PageTranslationDialog
+import eu.kanade.presentation.reader.translation.writeTranslationDump
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
 import eu.kanade.tachiyomi.data.notification.Notifications
@@ -737,6 +738,7 @@ class ReaderActivity : BaseActivity() {
             onToggleBookmarked = viewModel::toggleChapterBookmark,
             onTranslatePage = viewModel::translatePage,
             onShowOriginal = viewModel::showOriginal,
+            onExportPageData = ::exportPageData,
             onOpenInWebView = ::openChapterInWebView.takeIf { isHttpSource },
             onOpenInBrowser = ::openChapterInBrowser.takeIf { isHttpSource },
             onShare = ::shareChapter.takeIf { isHttpSource },
@@ -826,6 +828,22 @@ class ReaderActivity : BaseActivity() {
         }
 
         isLoadingViewer = true
+    }
+
+    /** Dumps the geometry of the page on screen to a JSON file in Downloads, for debugging. */
+    private fun exportPageData() {
+        lifecycleScope.launch {
+            toast("بجهّز بيانات الصفحة...")
+            val (json, error) = viewModel.exportPageDump()
+            if (json == null) {
+                toast(error ?: "فشل التصدير")
+                return@launch
+            }
+            val name = "mihon-page-${System.currentTimeMillis()}.json"
+            val where = runCatching { writeTranslationDump(this@ReaderActivity, json, name) }
+                .getOrElse { e -> "فشل الحفظ: ${e.javaClass.simpleName}: ${e.message}" }
+            toast("اتحفظ: $where")
+        }
     }
 
     private fun navigateUp() {

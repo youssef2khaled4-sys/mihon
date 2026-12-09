@@ -20,6 +20,7 @@ fun ReaderTopBar(
     onToggleBookmarked: () -> Unit,
     onTranslatePage: (() -> Unit)?,
     onShowOriginal: (() -> Unit)?,
+    onExportPageData: (() -> Unit)?,
     onOpenInWebView: (() -> Unit)?,
     onOpenInBrowser: (() -> Unit)?,
     onShare: (() -> Unit)?,
@@ -63,6 +64,14 @@ fun ReaderTopBar(
                         add(
                             AppBar.OverflowAction(
                                 title = "إظهار النص الأصلي",
+                                onClick = it,
+                            ),
+                        )
+                    }
+                    onExportPageData?.let {
+                        add(
+                            AppBar.OverflowAction(
+                                title = "تصدير بيانات الصفحة",
                                 onClick = it,
                             ),
                         )

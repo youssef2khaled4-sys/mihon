@@ -1088,6 +1088,28 @@ class ReaderViewModel(
         }
     }
 
+    /**
+     * A debug dump of the page on screen: the page size, every recogniser's block, line and word
+     * rects, which blocks the merge grouped together, and the rect each painted block got. Returns
+     * the JSON, or a message saying why there is none.
+     */
+    suspend fun exportPageDump(): Pair<String?, String?> {
+        val current = state.value
+        val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
+            ?: return null to "مفيش صفحة حالية"
+        val stream = page.stream ?: return null to "مفيش ملف للصفحة دي"
+        val bitmap = runCatching { stream()?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+            ?: return null to "تعذّر فتح صورة الصفحة"
+        return try {
+            PageTranslator.dumpJson(bitmap) to null
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            null to "خطأ: ${e.javaClass.simpleName}: ${e.message}"
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     /** Puts the untouched page back on screen, for the page that is showing now. */
     fun showOriginal() {
         val current = state.value
