@@ -1088,7 +1088,17 @@ class ReaderViewModel(
             val onStatus: (String) -> Unit = { message ->
                 eventChannel.trySend(Event.PageTranslationStatus(message))
             }
-            when (val outcome = withContext(Dispatchers.IO) { translateAndRender(page, onStatus, apiKey, engine) }) {
+            // A page that failed once is tried again before he is told: a dropped pass should not
+            // cost him a page.
+            var outcome = withContext(Dispatchers.IO) { translateAndRender(page, onStatus, apiKey, engine) }
+            var attempts = 1
+            while (outcome is TranslationOutcome.Failed && outcome.retryable && attempts < 3) {
+                delay(700)
+                onStatus("بحاول تاني...")
+                outcome = withContext(Dispatchers.IO) { translateAndRender(page, onStatus, apiKey, engine) }
+                attempts++
+            }
+            when (outcome) {
                 is TranslationOutcome.Failed -> {
                     eventChannel.send(Event.PageTranslation(outcome.error, outcome.retryable))
                 }
@@ -1125,15 +1135,21 @@ class ReaderViewModel(
             }
             if (page.status != Page.State.Ready) return@launch
             if (!autoTranslate || !_translationShown.value) return@launch
-            val onStatus: (String) -> Unit = { message ->
-                eventChannel.trySend(Event.PageTranslationStatus(message))
-            }
-            val outcome = withContext(Dispatchers.IO) {
+            val onStatus: (String) -> Unit = { }
+            var outcome = withContext(Dispatchers.IO) {
                 translateAndRender(page, onStatus, autoTranslationKey, autoTranslationEngine)
+            }
+            var attempts = 1
+            while (outcome is TranslationOutcome.Failed && outcome.retryable && attempts < 3) {
+                delay(700)
+                outcome = withContext(Dispatchers.IO) {
+                    translateAndRender(page, onStatus, autoTranslationKey, autoTranslationEngine)
+                }
+                attempts++
             }
             when (outcome) {
                 is TranslationOutcome.Failed ->
-                    eventChannel.trySend(Event.PageTranslationStatus("الصفحة دي ما اترجمتش، دوس ترجمة لو عايزها"))
+                    eventChannel.trySend(Event.PageTranslationNotice("الصفحة دي ما اترجمتش، تقدر تدوس ترجمة"))
                 is TranslationOutcome.Done -> {
                     translatedPages[page] = TranslatedPage(outcome.image)
                     applyTranslation(page, outcome.image)
@@ -1355,6 +1371,9 @@ class ReaderViewModel(
         ) : Event
 
         data class PageTranslationStatus(val message: String) : Event
+
+        /** One short line about a page that could not be translated, without stopping the reader. */
+        data class PageTranslationNotice(val message: String) : Event
     }
 }
 

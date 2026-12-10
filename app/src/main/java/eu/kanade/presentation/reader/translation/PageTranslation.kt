@@ -249,6 +249,28 @@ object PageTranslator {
     }
 
     /** Reads one tile with one recogniser, at full page resolution. */
+    /** How much of a tile is drawn on: the tile with the most ink is the one most likely to hold text. */
+    private fun inkOf(bitmap: Bitmap, tile: Tile): Float {
+        val stepX = (bitmap.width / 24).coerceAtLeast(1)
+        val stepY = (tile.height / 24).coerceAtLeast(1)
+        var dark = 0
+        var total = 0
+        var y = tile.top
+        val bottom = (tile.top + tile.height).coerceAtMost(bitmap.height)
+        while (y < bottom) {
+            var x = 0
+            while (x < bitmap.width) {
+                val pixel = bitmap.getPixel(x, y)
+                val lum = 0.299 * Color.red(pixel) + 0.587 * Color.green(pixel) + 0.114 * Color.blue(pixel)
+                if (lum < 140) dark++
+                total++
+                x += stepX
+            }
+            y += stepY
+        }
+        return if (total == 0) 0f else dark.toFloat() / total
+    }
+
     private suspend fun readTile(bitmap: Bitmap, tile: Tile, recognizer: Recognizer): Pair<MlKitText?, String?> {
         val slice = try {
             Bitmap.createBitmap(bitmap, 0, tile.top, bitmap.width, tile.height)
@@ -316,15 +338,31 @@ object PageTranslator {
         }
 
         // One tile with every recogniser decides the scripts; the whole page is never read four times.
-        val probe = tiles[tiles.size / 2]
-        val scored = ArrayList<Triple<Recognizer, MlKitText?, Int>>()
-        for (recognizer in recognizers) {
-            val (text, error) = readTile(bitmap, probe, recognizer)
-            trace(recognizer.language, probe, text, error)
-            scored += Triple(recognizer, text, scriptScore(recognizer.language, text))
+        // A page can be all artwork in the middle and carry its only bubble near the top or the
+        // bottom, so the tile is chosen by how much ink it holds, and up to three tiles are tried
+        // before the page is called unreadable.
+        val probes = tiles
+            .map { it to inkOf(bitmap, it) }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(3)
+        var probe: Tile? = null
+        var primary: Triple<Recognizer, MlKitText?, Int>? = null
+        for (candidate in probes) {
+            val scored = ArrayList<Triple<Recognizer, MlKitText?, Int>>()
+            for (recognizer in recognizers) {
+                val (text, error) = readTile(bitmap, candidate, recognizer)
+                trace(recognizer.language, candidate, text, error)
+                scored += Triple(recognizer, text, scriptScore(recognizer.language, text))
+            }
+            val best = scored.filter { it.second != null }.maxByOrNull { it.third }
+            if (best != null && best.third >= MIN_TEXT) {
+                probe = candidate
+                primary = best
+                break
+            }
         }
-        val primary = scored.filter { it.second != null }.maxByOrNull { it.third }
-        if (primary == null || primary.third < MIN_TEXT) {
+        if (probe == null || primary == null) {
             return Run(
                 result = PageTranslationResult(
                     blocks = emptyList(),
@@ -892,6 +930,28 @@ object PageTranslator {
         val root = JSONObject()
         root.put("page", JSONObject().put("width", run.pageWidth).put("height", run.pageHeight))
         root.put("engine", run.engine)
+        root.put(
+            "tiles",
+            JSONArray(
+                run.runs.map { recognizerRun ->
+                    JSONObject()
+                        .put("language", recognizerRun.language)
+                        .put("score", recognizerRun.score)
+                        .put(
+                            "read",
+                            JSONArray(
+                                recognizerRun.tiles.map { tileRun ->
+                                    JSONObject()
+                                        .put("top", tileRun.top)
+                                        .put("height", tileRun.height)
+                                        .put("chars", tileRun.text?.text?.length ?: 0)
+                                        .put("error", tileRun.error)
+                                },
+                            ),
+                        )
+                },
+            ),
+        )
         root.put("retried", JSONArray(run.retried))
         root.put(
             "guard",

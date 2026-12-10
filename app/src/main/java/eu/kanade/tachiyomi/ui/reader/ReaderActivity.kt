@@ -514,9 +514,16 @@ class ReaderActivity : BaseActivity() {
                         onSetAsCoverResult(event.result)
                     }
                     is ReaderViewModel.Event.PageTranslation -> {
-                        translationError = event.message
+                        // A page that failed is one short line, not a dialog over the page.
                         translationStatus = null
-                        translationRetryable = event.retryable
+                        translationError = null
+                        if (!event.message.isNullOrBlank()) {
+                            Toast.makeText(this@ReaderActivity, event.message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    is ReaderViewModel.Event.PageTranslationNotice -> {
+                        translationStatus = null
+                        Toast.makeText(this@ReaderActivity, event.message, Toast.LENGTH_SHORT).show()
                     }
                     is ReaderViewModel.Event.PageTranslationStatus -> {
                         translationStatus = event.message
