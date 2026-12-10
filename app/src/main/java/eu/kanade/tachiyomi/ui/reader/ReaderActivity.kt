@@ -1279,7 +1279,7 @@ private fun TranslationTracePanel(
             color = Color.White,
         )
         Text(
-            text = "المحرك: ${engine.shortLabel} · القراءة: $dial (${if (careful) "متأني" else "عادي"})\n" +
+            text = "المحرك: ${engineName(engine)} · القراءة: $dial (${if (careful) "متأني" else "عادي"})\n" +
                 "تلقائي: $autoTranslate · شغالة: $translationOn · بتعرض عربية: $showingArabic\n" +
                 "تغييرات الصفحات: ${TranslationTrace.pageChanges} · آخر محاولة: ${TranslationTrace.lastAutoOutcome}",
             style = MaterialTheme.typography.bodySmall,
@@ -1298,3 +1298,10 @@ private fun TranslationTracePanel(
         }
     }
 }
+
+private fun engineName(engine: eu.kanade.presentation.reader.translation.TranslationEngine): String =
+    when (engine) {
+        eu.kanade.presentation.reader.translation.TranslationEngine.ONLINE -> "أونلاين"
+        eu.kanade.presentation.reader.translation.TranslationEngine.DEVICE -> "على الجهاز"
+        eu.kanade.presentation.reader.translation.TranslationEngine.AI_KEY -> "مفتاحي"
+    }
