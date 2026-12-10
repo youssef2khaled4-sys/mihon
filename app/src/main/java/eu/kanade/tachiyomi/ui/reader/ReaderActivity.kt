@@ -1028,7 +1028,7 @@ class ReaderActivity : BaseActivity() {
         lifecycleScope.launch {
             toast("بجهّز بيانات الصفحة...")
             val (json, error) = viewModel.exportPageDump(
-                TranslationKeyStore.loadKey(this),
+                TranslationKeyStore.loadKey(this@ReaderActivity),
                 translationEngine,
             )
             if (json == null) {
