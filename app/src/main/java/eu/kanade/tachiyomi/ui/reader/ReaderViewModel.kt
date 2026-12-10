@@ -324,6 +324,14 @@ class ReaderViewModel(
     private var autoTranslationJob: Job? = null
     private var autoTranslationPage: ReaderPage? = null
 
+    private val _gateHeld = MutableStateFlow<ReaderPage?>(null)
+
+    /**
+     * The page a translation pass is running for. The page holder holds only that page back, and
+     * lets go the moment the pass ends, so a page with nothing to translate is never left blurred.
+     */
+    val gateHeld = _gateHeld.asStateFlow()
+
     // Whether he has translation switched on for this reading session. The page-change collector
     // below clears the button label on every page, which must not switch translation off: that is
     // exactly why the following pages never translated by themselves.
@@ -1112,6 +1120,7 @@ class ReaderViewModel(
                 return@launch
             }
             eventChannel.send(Event.PageTranslationStatus("بقرا الصفحة..."))
+            _gateHeld.value = page
             val onStatus: (String) -> Unit = { message ->
                 eventChannel.trySend(Event.PageTranslationStatus(message))
             }
@@ -1127,9 +1136,13 @@ class ReaderViewModel(
             }
             when (outcome) {
                 is TranslationOutcome.Failed -> {
+                    // Nothing to draw means nothing to hide: the page comes back sharp.
+                    _gateHeld.value = null
+                    reloadPage(page)
                     eventChannel.send(Event.PageTranslation(outcome.error, outcome.retryable))
                 }
                 is TranslationOutcome.Done -> {
+                    _gateHeld.value = null
                     translatedPages[page] = TranslatedPage(outcome.image)
                     applyTranslation(page, outcome.image)
                     eventChannel.send(Event.PageTranslationEngine(engineLabel(engine)))
@@ -1160,6 +1173,10 @@ class ReaderViewModel(
             return
         }
         if (page is InsertPage) return
+        if (_gateHeld.value != null && _gateHeld.value !== page) {
+            // A pass that was cancelled by a page change must not keep holding its page back.
+            _gateHeld.value = null
+        }
         translatedPages[page]?.let { cached ->
             TranslationTrace.auto("من الكاش: صفحة ${page.index + 1}")
             applyTranslation(page, cached.image)
@@ -1180,12 +1197,17 @@ class ReaderViewModel(
             }
             if (page.status != Page.State.Ready) {
                 TranslationTrace.auto("وقفت: الصفحة مش جاهزة (${page.status})")
+                _gateHeld.value = null
+                reloadPage(page)
                 return@launch
             }
             if (!autoTranslate) {
                 TranslationTrace.auto("وقفت: المفتاح اتقفل")
+                _gateHeld.value = null
+                reloadPage(page)
                 return@launch
             }
+            _gateHeld.value = page
             val onStatus: (String) -> Unit = { }
             var outcome = withContext(Dispatchers.IO) {
                 translateAndRender(page, onStatus, autoTranslationKey, autoTranslationEngine)
@@ -1201,10 +1223,13 @@ class ReaderViewModel(
             when (outcome) {
                 is TranslationOutcome.Failed -> {
                     TranslationTrace.auto("فشلت: ${outcome.error}")
+                    _gateHeld.value = null
+                    reloadPage(page)
                     eventChannel.trySend(Event.PageTranslationNotice("الصفحة دي ما اترجمتش، تقدر تدوس ترجمة"))
                 }
                 is TranslationOutcome.Done -> {
                     TranslationTrace.auto("خلصت صفحة ${page.index + 1}")
+                    _gateHeld.value = null
                     translatedPages[page] = TranslatedPage(outcome.image)
                     applyTranslation(page, outcome.image)
                     eventChannel.trySend(Event.PageTranslationEngine(engineLabel(autoTranslationEngine)))

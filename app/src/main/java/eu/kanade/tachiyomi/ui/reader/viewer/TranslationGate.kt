@@ -12,9 +12,11 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
  * image, because the translated page reloads its holder and this runs again.
  */
 fun ReaderPageImageView.gateUntilTranslated(activity: ReaderActivity, page: ReaderPage) {
-    val look = activity.viewModel.look
-    val waiting = !look.showBeforeTranslation &&
-        activity.viewModel.translationOn &&
+    val viewModel = activity.viewModel
+    // Only a pass that is actually running for this page holds it back. A page whose pass finished
+    // with nothing to draw is shown sharp, with the toast that says so.
+    val waiting = !viewModel.look.showBeforeTranslation &&
+        viewModel.gateHeld.value === page &&
         page.translatedStream == null
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         setRenderEffect(

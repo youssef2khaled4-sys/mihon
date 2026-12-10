@@ -87,7 +87,7 @@ import eu.kanade.presentation.reader.ReaderNavigationOverlay
 import eu.kanade.presentation.reader.ReaderNavigationOverlayState
 import eu.kanade.presentation.reader.ReaderPageActionsDialog
 import eu.kanade.presentation.reader.ReaderPageIndicator
-import eu.kanade.presentation.reader.ReaderTranslateButton
+import eu.kanade.presentation.reader.ReaderTranslatePill
 import eu.kanade.presentation.reader.ReadingModeSelectDialog
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
@@ -342,12 +342,24 @@ class ReaderActivity : BaseActivity() {
                         .navigationBarsPadding()
                         .padding(end = 12.dp, bottom = 72.dp),
                 ) {
-                    ReaderTranslateButton(
+                    ReaderTranslatePill(
                         translated = translationShown,
-                        onClick = {
+                        autoTurn = viewModel.look.autoPageTurn,
+                        onTranslate = {
                             if (translationShown) viewModel.showOriginal() else translateWithKey()
                         },
-                        onLongClick = { traceVisible = true },
+                        onTranslateLongClick = { traceVisible = true },
+                        onAutoTurnToggle = {
+                            val updated = viewModel.look.copy(autoPageTurn = !viewModel.look.autoPageTurn)
+                            TranslationSettings.setLook(this@ReaderActivity, updated)
+                            viewModel.look = updated
+                            if (updated.autoPageTurn) {
+                                scheduleAutoTurn()
+                            } else {
+                                cancelAutoTurn()
+                            }
+                        },
+                        onSettings = { showTranslationSettings = true },
                     )
                 }
 
