@@ -18,8 +18,8 @@ enum class LetteringColour(val label: String) {
 
 /** What sits behind the drawn Arabic: nothing, or the bubble's own sampled colour. */
 enum class LetteringFill(val label: String) {
-    TRANSPARENT("من غير خلفية"),
     PAPER("لون الفقاعة"),
+    TRANSPARENT("من غير خلفية"),
 }
 
 /** Letter case of the drawn text. Arabic has no case, so this only touches Latin left in a line. */
@@ -44,7 +44,7 @@ data class TranslationLook(
     val showBeforeTranslation: Boolean = false,
     val autoPageTurn: Boolean = false,
     val fromLanguage: String = "auto",
-    val fill: LetteringFill = LetteringFill.TRANSPARENT,
+    val fill: LetteringFill = LetteringFill.PAPER,
 ) {
     /** The careful re-read only runs when the dial is at its quality end. */
     val careful: Boolean get() = quality >= 80

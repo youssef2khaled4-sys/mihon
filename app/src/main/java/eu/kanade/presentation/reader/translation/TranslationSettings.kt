@@ -21,6 +21,7 @@ object TranslationSettings {
     private const val PREF_AUTO_NEXT = "auto_next"
     private const val PREF_GEMINI_MODEL = "gemini_model"
     private const val PREF_CAREFUL = "careful_reread"
+    private const val PREF_FILL_DEFAULTED = "fill_default_paper"
 
     fun engine(context: Context): TranslationEngine = TranslationEngine.from(
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PREF_ENGINE, null),
@@ -60,8 +61,15 @@ object TranslationSettings {
             showBeforeTranslation = prefs.getBoolean("show_before_translation", false),
             autoPageTurn = prefs.getBoolean("auto_page_turn", false),
             fromLanguage = prefs.getString("from_language", "auto") ?: "auto",
-            fill = LetteringFill.entries.firstOrNull { it.name == prefs.getString("fill", null) }
-                ?: LetteringFill.TRANSPARENT,
+            // The fill went back to the bubble's own colour after a build where the default was no
+            // background at all and the English lettering showed through the Arabic. Anyone carrying
+            // that old default over is moved once; a choice he makes after that sticks.
+            fill = if (prefs.getBoolean(PREF_FILL_DEFAULTED, false)) {
+                LetteringFill.entries.firstOrNull { it.name == prefs.getString("fill", null) }
+                    ?: LetteringFill.PAPER
+            } else {
+                LetteringFill.PAPER
+            },
         )
     }
 
@@ -77,6 +85,7 @@ object TranslationSettings {
             .putBoolean("auto_page_turn", look.autoPageTurn)
             .putString("from_language", look.fromLanguage)
             .putString("fill", look.fill.name)
+            .putBoolean(PREF_FILL_DEFAULTED, true)
             .apply()
     }
 

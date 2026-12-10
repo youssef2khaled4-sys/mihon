@@ -112,9 +112,6 @@ object PageTranslator {
     /** Tiles overlap so a line cut by a boundary is still read whole in one of them. */
     private const val TILE_OVERLAP = 160
 
-    /** Smallest readable text, as a fraction of the page width, so a phone screen still shows it. */
-    private const val MIN_FONT_FRACTION = 0.015f
-
     /** Languages whose model is already downloaded in this process. */
     private val modelsReady = HashSet<String>()
 
@@ -1022,10 +1019,14 @@ object PageTranslator {
         val dark = luminance(paper) < 0.5f
         val inset = (min(rect.width(), rect.height()) * 0.04f).coerceIn(2f, 12f)
 
+        // The slider is an adjustment on a fit, not a font size: 100% is as large as the bubble
+        // allows. Above that the painted area is allowed to grow further into the bubble's own
+        // colour, so the Arabic can be bigger than the detected text box without being cut.
+        val factor = look.sizePercent.coerceIn(60, 130) / 100f
         // The detected block is the floor, not the ceiling: take the bubble's own colour first, but
         // never more than a third of the block's own size in any direction, so a bubble on a white
         // page cannot leak into the margin.
-        val limit = maxOf(rect.height() * 0.35f, rect.width() * 0.35f, 8f)
+        val limit = maxOf(rect.height() * 0.35f, rect.width() * 0.35f, 8f) * max(1f, factor)
         val box = growWithinPaper(page, RectF(rect), paper, limit)
 
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1044,16 +1045,31 @@ object PageTranslator {
                 LetteringFont.MONO -> Typeface.MONOSPACE
             }
         }
-        val scale = look.sizePercent.coerceIn(60, 180) / 100f
-        val maxWidth = ((box.width() - 2 * inset) * scale.coerceAtMost(1f)).toInt().coerceAtLeast(12)
-        val minSize = maxOf(10f, page.width * MIN_FONT_FRACTION) * scale
+        val maxWidth = (box.width() - 2 * inset).toInt().coerceAtLeast(12)
         val floorSize = maxOf(6f, page.width * 0.006f)
-        var size = min(box.height() * 0.6f, box.width() * 0.25f).coerceAtLeast(minSize) * scale
+
+        // A line wider than the box is a word that would be cut: the layout's own width is the
+        // constraint we gave it, so each line is measured instead.
+        fun fitsAt(l: StaticLayout): Boolean {
+            if (l.height > box.height() - 2 * inset) return false
+            for (line in 0 until l.lineCount) {
+                if (l.getLineWidth(line) > maxWidth) return false
+            }
+            return true
+        }
+
+        // The bubble decides the size: the largest font whose wrapped Arabic still fits it, found by
+        // halving the range a few times. The slider then only scales that result.
+        var low = floorSize
+        var high = maxOf(floorSize, box.height() - 2 * inset)
+        repeat(9) {
+            val mid = (low + high) / 2f
+            if (fitsAt(layoutOf(text, paint, mid, maxWidth))) low = mid else high = mid
+        }
+        var size = (low * min(factor, 1f)).coerceAtLeast(floorSize)
         var layout = layoutOf(text, paint, size, maxWidth)
 
-        // Fit width and height before anything is clipped: a word wider than the box means the text
-        // is still too big, so shrink, and only stop at the floor size.
-        fun fitsAt(l: StaticLayout) = l.height <= box.height() - 2 * inset && l.width <= maxWidth
+        // Last guard before anything is clipped: a word wider than the box still means too big.
         while (!fitsAt(layout) && size > floorSize) {
             size = maxOf(floorSize, size * 0.92f)
             layout = layoutOf(text, paint, size, maxWidth)

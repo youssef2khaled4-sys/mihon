@@ -276,10 +276,11 @@ fun TranslationEngineDialog(
                 Slider(
                     value = look.sizePercent.toFloat(),
                     onValueChange = { onLookChange(look.copy(sizePercent = it.toInt())) },
-                    valueRange = 60f..160f,
+                    valueRange = 60f..130f,
                 )
                 Text(
-                    text = "100% هو الحجم اللي كل ترجمة بتتظبط عليه عشان تدخل في فقاعتها.",
+                    text = "100% هو أكبر حجم بيدخل في الفقاعة، وأقل منه بيصغّر العربي جواها. فوق الـ100 " +
+                        "الخلفية بتكبر مع الكلام جوه الفقاعة.",
                     style = MaterialTheme.typography.bodySmall,
                 )
 
