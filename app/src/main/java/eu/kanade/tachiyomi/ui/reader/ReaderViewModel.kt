@@ -1113,6 +1113,10 @@ class ReaderViewModel(
     private companion object {
         /** A breath between pages of the background pass, so his key is not hammered. */
         const val CHAPTER_PAGE_GAP_MS = 400L
+
+        /** The one-line notice that page text goes to Google, once per app run, not per page. */
+        @Volatile
+        private var onlineNoticeShown = false
     }
 
     /** Recently translated pages, so showing the translation again needs no second OCR pass. */
@@ -1136,6 +1140,21 @@ class ReaderViewModel(
         TranslationEngine.ONLINE -> true
         TranslationEngine.AI_KEY -> !apiKey.isNullOrBlank()
         TranslationEngine.DEVICE -> false
+    }
+
+    /**
+     * The first time a page is sent to Google, say so in one line and say where to change it. Once
+     * per app run, never a dialog, and never when he has picked an engine himself.
+     */
+    private fun warnIfOnline(engine: TranslationEngine, apiKey: String?) {
+        if (onlineNoticeShown || translationEngineChosen) return
+        val sends = engine == TranslationEngine.ONLINE ||
+            (engine == TranslationEngine.AI_KEY && apiKey.isNullOrBlank())
+        if (!sends) return
+        onlineNoticeShown = true
+        eventChannel.trySend(
+            Event.PageTranslationNotice("نص الصفحة بيتبعت لجوجل للترجمة · تغيّرها من إعدادات الترجمة"),
+        )
     }
 
     /** The chapter open right now, so a pass that outlives its chapter can stop instead of guessing. */
@@ -1638,6 +1657,7 @@ class ReaderViewModel(
                 TranslationTrace.add("نص محفوظ: صفحة ${page.index + 1}")
                 blocks = savedText
             } else {
+                warnIfOnline(engine, apiKey)
                 val result = runCatching {
                     PageTranslator.translate(bitmap, onStatus, apiKey, engine, look, batch = batch)
                 }

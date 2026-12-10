@@ -243,7 +243,13 @@ class ReaderActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
 
         translationHasKey = TranslationKeyStore.hasKey(this)
-        translationEngine = TranslationSettings.engine(this)
+        // A stored key is the honest default: it is his key, not someone else's service. An engine
+        // he picked himself in the sheet still wins over this.
+        translationEngine = if (!TranslationSettings.hasChosenEngine(this) && translationHasKey) {
+            TranslationEngine.AI_KEY
+        } else {
+            TranslationSettings.engine(this)
+        }
         translationAutoNext = TranslationSettings.autoNext(this)
         GeminiTranslator.model = TranslationSettings.geminiModel(this)
         viewModel.autoTranslate = translationAutoNext
@@ -1014,7 +1020,7 @@ class ReaderActivity : BaseActivity() {
     }
 
     private fun translateWithKey() {
-        viewModel.translatePage(TranslationKeyStore.loadKey(this), TranslationSettings.engine(this))
+        viewModel.translatePage(TranslationKeyStore.loadKey(this), translationEngine)
     }
 
     /** Dumps the geometry of the page on screen to a JSON file in Downloads, for debugging. */
@@ -1022,8 +1028,8 @@ class ReaderActivity : BaseActivity() {
         lifecycleScope.launch {
             toast("بجهّز بيانات الصفحة...")
             val (json, error) = viewModel.exportPageDump(
-                TranslationKeyStore.loadKey(this@ReaderActivity),
-                TranslationSettings.engine(this@ReaderActivity),
+                TranslationKeyStore.loadKey(this),
+                translationEngine,
             )
             if (json == null) {
                 toast(error ?: "فشل التصدير")
