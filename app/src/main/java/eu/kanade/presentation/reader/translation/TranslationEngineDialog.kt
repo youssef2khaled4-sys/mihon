@@ -132,7 +132,11 @@ fun TranslationEngineDialog(
                             status = "بختبر المفتاح..."
                             scope.launch {
                                 val error = onTest(key)
-                                status = if (error == null) "المفتاح شغال" else "المفتاح مش شغال: $error"
+                                status = if (error == null) {
+                                    "المفتاح شغال"
+                                } else {
+                                    "المفتاح مش شغال.\n$error"
+                                }
                                 testing = false
                             }
                         }

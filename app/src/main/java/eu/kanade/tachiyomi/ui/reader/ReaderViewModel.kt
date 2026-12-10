@@ -318,6 +318,11 @@ class ReaderViewModel(
     private var autoTranslationEngine: TranslationEngine = TranslationEngine.ONLINE
     private var autoTranslationJob: Job? = null
 
+    // Whether he has translation switched on for this reading session. The page-change collector
+    // below clears the button label on every page, which must not switch translation off: that is
+    // exactly why the following pages never translated by themselves.
+    private var translationOn = false
+
     private val _translationShown = MutableStateFlow(false)
 
     /** Whether the page on screen is showing the translated image rather than the original. */
@@ -1105,6 +1110,7 @@ class ReaderViewModel(
                 is TranslationOutcome.Done -> {
                     translatedPages[page] = TranslatedPage(outcome.image)
                     applyTranslation(page, outcome.image)
+                    eventChannel.send(Event.PageTranslationEngine(engineLabel(engine)))
                     // A null message closes the dialog; a note names whatever was left alone.
                     eventChannel.send(Event.PageTranslation(outcome.note))
                 }
@@ -1118,7 +1124,7 @@ class ReaderViewModel(
      * nothing when it cannot: the page itself is never held back by it.
      */
     fun translatePageOnChange() {
-        if (!autoTranslate || !_translationShown.value) return
+        if (!autoTranslate || !translationOn) return
         val current = state.value
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
         if (page is InsertPage) return
@@ -1134,7 +1140,7 @@ class ReaderViewModel(
                 waited++
             }
             if (page.status != Page.State.Ready) return@launch
-            if (!autoTranslate || !_translationShown.value) return@launch
+            if (!autoTranslate || !translationOn) return@launch
             val onStatus: (String) -> Unit = { }
             var outcome = withContext(Dispatchers.IO) {
                 translateAndRender(page, onStatus, autoTranslationKey, autoTranslationEngine)
@@ -1153,9 +1159,17 @@ class ReaderViewModel(
                 is TranslationOutcome.Done -> {
                     translatedPages[page] = TranslatedPage(outcome.image)
                     applyTranslation(page, outcome.image)
+                    eventChannel.trySend(Event.PageTranslationEngine(engineLabel(autoTranslationEngine)))
                 }
             }
         }
+    }
+
+    /** The engine that actually produced the Arabic, named the way the settings name it. */
+    private fun engineLabel(engine: TranslationEngine): String = when (engine) {
+        TranslationEngine.AI_KEY -> "مفتاحك (Gemini)"
+        TranslationEngine.ONLINE -> "أونلاين (Google)"
+        TranslationEngine.DEVICE -> "على الجهاز (ML Kit)"
     }
 
     /**
@@ -1190,6 +1204,7 @@ class ReaderViewModel(
         if (translatedPages[page] == null) return
         page.translatedStream = null
         autoTranslationJob?.cancel()
+        translationOn = false
         _translationShown.value = false
         reloadPage(page)
     }
@@ -1238,6 +1253,7 @@ class ReaderViewModel(
     }
 
     private fun applyTranslation(page: ReaderPage, image: ByteArray) {
+        translationOn = true
         page.translatedStream = { ByteArrayInputStream(image) }
         _translationShown.value = true
         reloadPage(page)
@@ -1374,6 +1390,9 @@ class ReaderViewModel(
 
         /** One short line about a page that could not be translated, without stopping the reader. */
         data class PageTranslationNotice(val message: String) : Event
+
+        /** Which engine actually produced the Arabic for the page on screen. */
+        data class PageTranslationEngine(val label: String) : Event
     }
 }
 

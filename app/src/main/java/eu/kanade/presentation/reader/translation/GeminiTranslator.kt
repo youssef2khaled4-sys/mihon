@@ -102,10 +102,27 @@ object GeminiTranslator {
     }
 
     private fun providerError(payload: String, code: Int): String {
-        val message = runCatching {
-            JSONObject(payload).optJSONObject("error")?.optString("message")
-        }.getOrNull()
-        return if (message.isNullOrBlank()) "HTTP $code" else "HTTP $code: $message"
+        val error = runCatching { JSONObject(payload).optJSONObject("error") }.getOrNull()
+        val status = error?.optString("status").orEmpty()
+        val message = error?.optString("message").orEmpty()
+        val cause = when {
+            message.contains("API key not valid", ignoreCase = true) ||
+                message.contains("API_KEY_INVALID", ignoreCase = true) -> "المفتاح غلط أو مش صالح"
+            message.contains("SERVICE_DISABLED", ignoreCase = true) ||
+                message.contains("has not been used in project", ignoreCase = true) ->
+                "الـ Generative Language API مش مفعّل على مشروع المفتاح"
+            message.contains("location is not supported", ignoreCase = true) ->
+                "جوجل بترفض الطلبات من الدولة دي، ومصر من الدول اللي بتترفض"
+            code == 404 -> "الموديل $MODEL مش متاح للمفتاح ده"
+            code == 429 -> "عدّيت الحد المسموح، استنى شوية وجرب تاني"
+            code == 401 -> "المفتاح مرفوض"
+            code == 403 -> "المفتاح مش مسموح له يستخدم الخدمة دي"
+            status == "FAILED_PRECONDITION" -> "جوجل رافضة الطلب من الدولة أو الحساب ده"
+            code == 400 -> "الطلب مرفوض، غالبًا المفتاح مش صالح للخدمة دي"
+            else -> "الطلب اترفض"
+        }
+        val detail = if (message.isBlank()) "HTTP $code" else "HTTP $code $status: $message"
+        return "$cause. ($detail)"
     }
 
     /** Reads the reply into id to line, and refuses anything that is not exactly the ids we sent. */

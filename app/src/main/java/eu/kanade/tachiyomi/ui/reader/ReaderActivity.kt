@@ -521,6 +521,9 @@ class ReaderActivity : BaseActivity() {
                             Toast.makeText(this@ReaderActivity, event.message, Toast.LENGTH_LONG).show()
                         }
                     }
+                    is ReaderViewModel.Event.PageTranslationEngine -> {
+                        Toast.makeText(this@ReaderActivity, "الترجمة: ${event.label}", Toast.LENGTH_SHORT).show()
+                    }
                     is ReaderViewModel.Event.PageTranslationNotice -> {
                         translationStatus = null
                         Toast.makeText(this@ReaderActivity, event.message, Toast.LENGTH_SHORT).show()

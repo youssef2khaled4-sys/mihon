@@ -249,7 +249,7 @@ object PageTranslator {
     }
 
     /** Reads one tile with one recogniser, at full page resolution. */
-    /** How much of a tile is drawn on: the tile with the most ink is the one most likely to hold text. */
+    // How much of a tile is drawn on: the tile with the most ink is the one most likely to hold text.
     private fun inkOf(bitmap: Bitmap, tile: Tile): Float {
         val stepX = (bitmap.width / 24).coerceAtLeast(1)
         val stepY = (tile.height / 24).coerceAtLeast(1)

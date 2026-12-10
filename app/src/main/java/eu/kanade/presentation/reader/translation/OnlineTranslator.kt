@@ -20,6 +20,9 @@ import java.util.concurrent.TimeUnit
 object OnlineTranslator {
     private const val ENDPOINT = "https://translate.googleapis.com/translate_a/single"
 
+    /** One request stays well under a query string's length limit. */
+    private const val MAX_SCENE_CHARS = 1400
+
     class Outcome(val lines: Map<Int, String>?, val error: String?)
 
     private val client = OkHttpClient.Builder()
@@ -29,21 +32,66 @@ object OnlineTranslator {
 
     suspend fun translate(lines: List<Pair<Int, String>>): Outcome = withContext(Dispatchers.IO) {
         if (lines.isEmpty()) return@withContext Outcome(emptyMap(), null)
-        val whole = call(lines.joinToString("\n") { it.second })
-        if (whole.error != null) return@withContext Outcome(null, whole.error)
-        val split = whole.text.orEmpty().split("\n").map { it.trim() }
-        if (split.size == lines.size && split.none { it.isEmpty() }) {
-            return@withContext Outcome(lines.mapIndexed { index, line -> line.first to split[index] }.toMap(), null)
+        // The whole page in reading order, every line tagged with its id: the same shape the key
+        // engine gets. Sending the lines one by one is what made the Arabic read word for word.
+        val result = HashMap<Int, String>()
+        for (chunk in chunksOf(lines)) {
+            val scene = chunk.joinToString("\n") { (id, text) -> "$id|" + text.replace("\n", " ") }
+            val whole = call(scene)
+            if (whole.error != null) return@withContext Outcome(null, whole.error)
+            val tagged = parseTagged(whole.text.orEmpty(), chunk.map { it.first })
+            if (tagged != null) {
+                result += tagged
+                continue
+            }
+            // The endpoint reformatted the tags: split by line, then finally one by one.
+            val split = whole.text.orEmpty().split("\n").map { it.trim() }
+            if (split.size == chunk.size && split.none { it.isEmpty() }) {
+                chunk.forEachIndexed { index, line -> result[line.first] = split[index] }
+                continue
+            }
+            for ((id, text) in chunk) {
+                val single = call(text)
+                if (single.error != null) return@withContext Outcome(null, single.error)
+                val value = single.text?.trim().orEmpty()
+                if (value.isEmpty()) return@withContext Outcome(null, "رد فاضي من الترجمة الأونلاين")
+                result[id] = value
+            }
         }
-        val oneByOne = HashMap<Int, String>()
-        for ((id, text) in lines) {
-            val single = call(text)
-            if (single.error != null) return@withContext Outcome(null, single.error)
-            val value = single.text?.trim().orEmpty()
-            if (value.isEmpty()) return@withContext Outcome(null, "رد فاضي من الترجمة الأونلاين")
-            oneByOne[id] = value
+        Outcome(result, null)
+    }
+
+    /** The page split into requests small enough for a query string. */
+    private fun chunksOf(lines: List<Pair<Int, String>>): List<List<Pair<Int, String>>> {
+        val chunks = ArrayList<List<Pair<Int, String>>>()
+        var current = ArrayList<Pair<Int, String>>()
+        var length = 0
+        for (line in lines) {
+            val size = line.second.length + 8
+            if (current.isNotEmpty() && length + size > MAX_SCENE_CHARS) {
+                chunks += current
+                current = ArrayList()
+                length = 0
+            }
+            current += line
+            length += size
         }
-        Outcome(oneByOne, null)
+        if (current.isNotEmpty()) chunks += current
+        return chunks
+    }
+
+    /** id to line from a reply that kept the `id|` tags. */
+    private fun parseTagged(reply: String, ids: List<Int>): Map<Int, String>? {
+        val found = HashMap<Int, String>()
+        for (raw in reply.lines()) {
+            val line = raw.trim()
+            val separator = line.indexOf('|')
+            if (separator <= 0) continue
+            val id = line.substring(0, separator).trim().toIntOrNull() ?: continue
+            val value = line.substring(separator + 1).trim()
+            if (value.isNotEmpty()) found[id] = value
+        }
+        return if (ids.all { found.containsKey(it) }) found else null
     }
 
     private class Reply(val text: String?, val error: String?)
