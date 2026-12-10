@@ -27,6 +27,7 @@ import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.reader.translation.PageTranslator
 import eu.kanade.presentation.reader.translation.TranslationEngine
+import eu.kanade.presentation.reader.translation.TranslationLook
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -314,8 +315,8 @@ class ReaderViewModel(
     /** Follows the page he moves to: translate that page too, while translation is on. */
     var autoTranslate: Boolean = true
 
-    /** The optional second pass over each bubble, asked for in the settings. */
-    var carefulReread: Boolean = false
+    /** The translate sheet: lettering, the reading dial and the page-turn toggle. */
+    var look: TranslationLook = TranslationLook()
 
     private var autoTranslationKey: String? = null
     private var autoTranslationEngine: TranslationEngine = TranslationEngine.ONLINE
@@ -1234,7 +1235,7 @@ class ReaderViewModel(
         // This bitmap is ours: decoded from the page stream just above, never one of the image
         // loader's. Release it here so a translation pass does not leave a full page bitmap behind.
         return try {
-            val result = runCatching { PageTranslator.translate(bitmap, onStatus, apiKey, engine, carefulReread) }
+            val result = runCatching { PageTranslator.translate(bitmap, onStatus, apiKey, engine, look) }
                 .getOrElse { e ->
                     return TranslationOutcome.Failed(
                         "خطأ: ${e.javaClass.simpleName}: ${e.message}",
@@ -1244,7 +1245,7 @@ class ReaderViewModel(
             if (result.blocks.isEmpty()) {
                 return TranslationOutcome.Failed(result.error ?: "مفيش كلام في الصفحة دي", result.retryable)
             }
-            val image = PageTranslator.renderOverlay(bitmap, result.blocks)
+            val image = PageTranslator.renderOverlay(bitmap, result.blocks, look = look)
                 ?: return TranslationOutcome.Failed(
                     "تعذّر تجهيز صورة الترجمة",
                     retryable = true,

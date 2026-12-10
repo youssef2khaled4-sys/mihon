@@ -213,8 +213,8 @@ object PageTranslator {
         onStatus: (String) -> Unit = {},
         apiKey: String? = null,
         engine: TranslationEngine = TranslationEngine.ONLINE,
-        careful: Boolean = false,
-    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine, careful).result
+        look: TranslationLook = TranslationLook(),
+    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine, look).result
 
     /**
      * The page as JSON: the page size, every recogniser's raw block, line and word rects with their
@@ -329,7 +329,7 @@ object PageTranslator {
         onStatus: (String) -> Unit = {},
         apiKey: String? = null,
         engineChoice: TranslationEngine = TranslationEngine.ONLINE,
-        careful: Boolean = false,
+        look: TranslationLook = TranslationLook(),
     ): Run {
         val width = bitmap.width.coerceAtLeast(1)
         val height = bitmap.height.coerceAtLeast(1)
@@ -428,7 +428,7 @@ object PageTranslator {
         // dead backend costs a little quality, never the page.
         if (engineChoice == TranslationEngine.AI_KEY && !apiKey.isNullOrBlank()) {
             onStatus("بترجم بمفتاحك...")
-            val each = translateBubbles(numbered, "gemini", apiKey, careful, onStatus, failures)
+            val each = translateBubbles(numbered, "gemini", apiKey, look.careful, onStatus, failures)
             if (each.isNotEmpty()) {
                 translated = each
                 engine = "gemini"
@@ -436,7 +436,7 @@ object PageTranslator {
         }
         if (translated == null && engineChoice != TranslationEngine.DEVICE) {
             onStatus("بترجم أونلاين...")
-            val each = translateBubbles(numbered, "online", null, careful, onStatus, failures)
+            val each = translateBubbles(numbered, "online", null, look.careful, onStatus, failures)
             if (each.isNotEmpty()) {
                 translated = each
                 engine = "online"
@@ -774,6 +774,7 @@ object PageTranslator {
         page: Bitmap,
         blocks: List<TranslatedBlock>,
         painted: MutableList<PaintedBlock>? = null,
+        look: TranslationLook = TranslationLook(),
     ): ByteArray? {
         val out = page.copy(Bitmap.Config.ARGB_8888, true) ?: return null
         val canvas = Canvas(out)
@@ -787,7 +788,7 @@ object PageTranslator {
                 (b.bottom * height).coerceIn(0f, height),
             )
             if (rect.width() < 4f || rect.height() < 4f) continue
-            val done = drawBlock(canvas, page, rect, b.text)
+            val done = drawBlock(canvas, page, rect, b.text, look)
             if (done != null) painted?.add(done)
         }
         val bytes = ByteArrayOutputStream()
@@ -800,7 +801,14 @@ object PageTranslator {
      * bubble's own colour rather than onto the artwork. Whatever is left over is clipped, so no text
      * can ever land outside the painted area.
      */
-    private fun drawBlock(canvas: Canvas, page: Bitmap, rect: RectF, text: String): PaintedBlock? {
+    private fun drawBlock(
+        canvas: Canvas,
+        page: Bitmap,
+        rect: RectF,
+        rawText: String,
+        look: TranslationLook,
+    ): PaintedBlock? {
+        val text = letterCase(rawText, look.letterCase)
         if (rect.width() < 6f || rect.height() < 6f) return null
         val paper = sampleBackground(page, rect)
         val dark = luminance(paper) < 0.5f
@@ -813,15 +821,26 @@ object PageTranslator {
         val box = growWithinPaper(page, RectF(rect), paper, limit)
 
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) Color.WHITE else Color.BLACK
+            color = when (look.colour) {
+                LetteringColour.ORIGINAL -> if (dark) Color.WHITE else Color.BLACK
+                LetteringColour.BLACK -> Color.BLACK
+                LetteringColour.WHITE -> Color.WHITE
+                LetteringColour.YELLOW -> 0xFFFFEB3B.toInt()
+            }
             // The layout does the alignment; a centred paint would shift every line again.
             textAlign = Paint.Align.LEFT
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = when (look.font) {
+                LetteringFont.DEFAULT_BOLD -> Typeface.DEFAULT_BOLD
+                LetteringFont.SANS -> Typeface.SANS_SERIF
+                LetteringFont.SERIF -> Typeface.SERIF
+                LetteringFont.MONO -> Typeface.MONOSPACE
+            }
         }
-        val maxWidth = (box.width() - 2 * inset).toInt().coerceAtLeast(12)
-        val minSize = maxOf(10f, page.width * MIN_FONT_FRACTION)
+        val scale = look.sizePercent.coerceIn(60, 180) / 100f
+        val maxWidth = ((box.width() - 2 * inset) * scale.coerceAtMost(1f)).toInt().coerceAtLeast(12)
+        val minSize = maxOf(10f, page.width * MIN_FONT_FRACTION) * scale
         val floorSize = maxOf(6f, page.width * 0.006f)
-        var size = min(box.height() * 0.6f, box.width() * 0.25f).coerceAtLeast(minSize)
+        var size = min(box.height() * 0.6f, box.width() * 0.25f).coerceAtLeast(minSize) * scale
         var layout = layoutOf(text, paint, size, maxWidth)
 
         // Fit width and height before anything is clipped: a word wider than the box means the text
@@ -862,6 +881,16 @@ object PageTranslator {
     }
 
     /** Whether a colour is close enough to the bubble's own to count as part of it. */
+    // Letter case only reaches Latin; Arabic has none, so an Arabic line is left as it is.
+    private fun letterCase(text: String, letterCase: LetterCase): String = when (letterCase) {
+        LetterCase.ORIGINAL -> text
+        LetterCase.UPPER -> text.uppercase()
+        LetterCase.LOWER -> text.lowercase()
+        LetterCase.TITLE -> text.split(" ").joinToString(" ") { word ->
+            if (word.isEmpty()) word else word[0].uppercase() + word.substring(1).lowercase()
+        }
+    }
+
     private fun nearPaper(color: Int, paper: Int, tolerance: Int = 26): Boolean {
         return abs(Color.red(color) - Color.red(paper)) <= tolerance &&
             abs(Color.green(color) - Color.green(paper)) <= tolerance &&

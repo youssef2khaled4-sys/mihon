@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.Toast
@@ -122,6 +123,7 @@ import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -177,7 +179,10 @@ class ReaderActivity : BaseActivity() {
     private var translationHasKey by mutableStateOf(false)
     private var translationEngine by mutableStateOf(TranslationEngine.ONLINE)
     private var translationAutoNext by mutableStateOf(true)
-    private var translationCareful by mutableStateOf(false)
+    private var autoTurnJob: Job? = null
+
+    private val autoTurnDelayMs = 2500L
+
     private var readingModeToast: Toast? = null
     private val displayRefreshHost by lazy { DisplayRefreshHost(readerPreferences) }
     private val navigationOverlayState = ReaderNavigationOverlayState()
@@ -231,8 +236,7 @@ class ReaderActivity : BaseActivity() {
         translationAutoNext = TranslationSettings.autoNext(this)
         GeminiTranslator.model = TranslationSettings.geminiModel(this)
         viewModel.autoTranslate = translationAutoNext
-        translationCareful = TranslationSettings.carefulReread(this)
-        viewModel.carefulReread = translationCareful
+        viewModel.look = TranslationSettings.look(this)
 
         setComposeContent {
             val state by viewModel.state.collectAsState()
@@ -348,11 +352,10 @@ class ReaderActivity : BaseActivity() {
                         engine = translationEngine,
                         hasKey = translationHasKey,
                         autoNext = translationAutoNext,
-                        careful = translationCareful,
-                        onCarefulChange = {
-                            TranslationSettings.setCarefulReread(this@ReaderActivity, it)
-                            translationCareful = it
-                            viewModel.carefulReread = it
+                        look = viewModel.look,
+                        onLookChange = {
+                            TranslationSettings.setLook(this@ReaderActivity, it)
+                            viewModel.look = it
                         },
                         onAutoNextChange = {
                             TranslationSettings.setAutoNext(this@ReaderActivity, it)
@@ -376,6 +379,8 @@ class ReaderActivity : BaseActivity() {
                             GeminiTranslator.model?.let { TranslationSettings.setGeminiModel(this@ReaderActivity, it) }
                             error
                         },
+                        onTranslateAgain = { translateWithKey() },
+                        onShowOriginal = { viewModel.showOriginal() },
                         onDismiss = { showTranslationSettings = false },
                     )
                 }
@@ -510,6 +515,7 @@ class ReaderActivity : BaseActivity() {
                         viewModel.state.value.viewerChapters?.let(::setChapters)
                     }
                     ReaderViewModel.Event.PageChanged -> {
+                        cancelAutoTurn()
                         displayRefreshHost.flash()
                     }
                     is ReaderViewModel.Event.SetOrientation -> {
@@ -537,6 +543,7 @@ class ReaderActivity : BaseActivity() {
                     }
                     is ReaderViewModel.Event.PageTranslationEngine -> {
                         Toast.makeText(this@ReaderActivity, "الترجمة: ${event.label}", Toast.LENGTH_SHORT).show()
+                        scheduleAutoTurn()
                     }
                     is ReaderViewModel.Event.PageTranslationNotice -> {
                         translationStatus = null
@@ -897,6 +904,35 @@ class ReaderActivity : BaseActivity() {
     }
 
     /** Translates with the user's own key when there is one; the reader falls back on its own. */
+    // Auto page-turn: once a page's Arabic has landed, wait a moment and move on, so reading does not
+    // need a tap per page. It never turns a page under a finger and never while a translation is
+    // still coming: a touch cancels it, and lifting the finger asks for it again.
+    private fun scheduleAutoTurn() {
+        autoTurnJob?.cancel()
+        if (!viewModel.look.autoPageTurn) return
+        if (!viewModel.translationShown.value) return
+        autoTurnJob = lifecycleScope.launch {
+            delay(autoTurnDelayMs)
+            if (!viewModel.look.autoPageTurn) return@launch
+            if (!viewModel.translationShown.value) return@launch
+            viewer?.moveForward()
+        }
+    }
+
+    private fun cancelAutoTurn() {
+        autoTurnJob?.cancel()
+        autoTurnJob = null
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> cancelAutoTurn()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> scheduleAutoTurn()
+            else -> Unit
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     private fun translateWithKey() {
         viewModel.translatePage(TranslationKeyStore.loadKey(this), TranslationSettings.engine(this))
     }

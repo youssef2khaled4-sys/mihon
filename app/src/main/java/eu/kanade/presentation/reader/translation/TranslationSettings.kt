@@ -37,6 +37,38 @@ object TranslationSettings {
             .apply()
     }
 
+    /** The whole translate sheet, read once and written back as one value. */
+    fun look(context: Context): TranslationLook {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return TranslationLook(
+            font = LetteringFont.entries.firstOrNull { it.name == prefs.getString("font", null) }
+                ?: LetteringFont.DEFAULT_BOLD,
+            colour = LetteringColour.entries.firstOrNull { it.name == prefs.getString("colour", null) }
+                ?: LetteringColour.ORIGINAL,
+            sizePercent = prefs.getInt("size_percent", 100),
+            letterCase = LetterCase.entries.firstOrNull { it.name == prefs.getString("letter_case", null) }
+                ?: LetterCase.ORIGINAL,
+            quality = prefs.getInt("quality", 60),
+            showBeforeTranslation = prefs.getBoolean("show_before_translation", false),
+            autoPageTurn = prefs.getBoolean("auto_page_turn", false),
+            fromLanguage = prefs.getString("from_language", "auto") ?: "auto",
+        )
+    }
+
+    fun setLook(context: Context, look: TranslationLook) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString("font", look.font.name)
+            .putString("colour", look.colour.name)
+            .putInt("size_percent", look.sizePercent)
+            .putString("letter_case", look.letterCase.name)
+            .putInt("quality", look.quality)
+            .putBoolean("show_before_translation", look.showBeforeTranslation)
+            .putBoolean("auto_page_turn", look.autoPageTurn)
+            .putString("from_language", look.fromLanguage)
+            .apply()
+    }
+
     /** A second pass over each bubble with its first Arabic as reference. Off by default: double cost. */
     fun carefulReread(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_CAREFUL, false)
