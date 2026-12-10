@@ -22,6 +22,7 @@ object TranslationSettings {
     private const val PREF_GEMINI_MODEL = "gemini_model"
     private const val PREF_CAREFUL = "careful_reread"
     private const val PREF_FILL_DEFAULTED = "fill_default_paper"
+    private const val PREF_COLOUR_DEFAULTED = "colour_default_original"
 
     fun engine(context: Context): TranslationEngine = TranslationEngine.from(
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PREF_ENGINE, null),
@@ -52,8 +53,15 @@ object TranslationSettings {
         return TranslationLook(
             font = LetteringFont.entries.firstOrNull { it.name == prefs.getString("font", null) }
                 ?: LetteringFont.DEFAULT_BOLD,
-            colour = LetteringColour.entries.firstOrNull { it.name == prefs.getString("colour", null) }
-                ?: LetteringColour.ORIGINAL,
+            // Automatic is black on a light bubble and white on a dark one, and nothing else. A
+            // stored colour from an earlier build (the yellow he was left fighting with) is cleared
+            // once; the palette stays in the sheet for whenever he wants it.
+            colour = if (prefs.getBoolean(PREF_COLOUR_DEFAULTED, false)) {
+                LetteringColour.entries.firstOrNull { it.name == prefs.getString("colour", null) }
+                    ?: LetteringColour.ORIGINAL
+            } else {
+                LetteringColour.ORIGINAL
+            },
             sizePercent = prefs.getInt("size_percent", 100),
             letterCase = LetterCase.entries.firstOrNull { it.name == prefs.getString("letter_case", null) }
                 ?: LetterCase.ORIGINAL,
@@ -86,6 +94,7 @@ object TranslationSettings {
             .putString("from_language", look.fromLanguage)
             .putString("fill", look.fill.name)
             .putBoolean(PREF_FILL_DEFAULTED, true)
+            .putBoolean(PREF_COLOUR_DEFAULTED, true)
             .apply()
     }
 

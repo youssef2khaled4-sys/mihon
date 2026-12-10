@@ -1114,6 +1114,9 @@ class ReaderViewModel(
         /** A breath between pages of the background pass, so his key is not hammered. */
         const val CHAPTER_PAGE_GAP_MS = 400L
 
+        /** How many long waits one page gets before the sweep at the end of the pass takes it. */
+        const val QUOTA_WAITS = 3
+
         /** The one-line notice that page text goes to Google, once per app run, not per page. */
         @Volatile
         private var onlineNoticeShown = false
@@ -1155,6 +1158,16 @@ class ReaderViewModel(
         eventChannel.trySend(
             Event.PageTranslationNotice("نص الصفحة بيتبعت لجوجل للترجمة · تغيّرها من إعدادات الترجمة"),
         )
+    }
+
+    /**
+     * How long a pass waits after the provider refuses on quota. A minute, then longer: the free tier
+     * refills per minute, so a short retry is just another refusal.
+     */
+    private fun quotaWaitMs(attempt: Int): Long = when {
+        attempt <= 1 -> 60_000L
+        attempt == 2 -> 120_000L
+        else -> 300_000L
     }
 
     /** The chapter open right now, so a pass that outlives its chapter can stop instead of guessing. */
@@ -1275,18 +1288,40 @@ class ReaderViewModel(
                     when (val outcome = onePage(page)) {
                         null -> done++
                         is TranslationOutcome.Failed -> {
-                            failed++
-                            retry += page
                             if (TranslationStore.isRateLimited(outcome.error)) {
+                                // The provider is asking us to slow down, not failing us. The pass
+                                // waits it out, stays alive, and comes back to this same page, so a
+                                // quota minute costs time and never a page.
                                 streak++
-                                note = "المزود بيرفض، بهدي شوية"
+                                note = "المزود رفض دلوقتي، هنكمل بعد شوية"
                                 publish(true)
-                                delay(if (streak == 1) 5000L else 15000L)
-                                if (streak >= 3) {
-                                    note = "وقفنا: المزود رفض $streak مرات"
+                                var settled = false
+                                var waits = 0
+                                while (waits < QUOTA_WAITS) {
+                                    delay(quotaWaitMs(streak + waits))
+                                    ensureActive()
+                                    if (!autoTranslate || currentChapterUrl() != url) break
+                                    when (onePage(page)) {
+                                        null, is TranslationOutcome.Done -> {
+                                            done++
+                                            settled = true
+                                            streak = 0
+                                            note = null
+                                            break
+                                        }
+                                        else -> waits++
+                                    }
+                                }
+                                if (!settled) {
+                                    // Still refused after the long waits: stop here and say so
+                                    // plainly. Nothing is counted as failed, and the next time he
+                                    // opens the chapter the pass picks up where this one stopped.
+                                    note = "المزود لسه بيرفض، هنكمل لما تفتح الفصل تاني"
                                     break
                                 }
                             } else {
+                                failed++
+                                retry += page
                                 streak = 0
                             }
                         }

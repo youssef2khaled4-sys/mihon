@@ -393,6 +393,7 @@ class ReaderActivity : BaseActivity() {
                     ChapterPassChip(
                         done = pass.done,
                         total = pass.total,
+                        note = pass.note,
                         onStop = { viewModel.stopChapterPass() },
                         modifier = Modifier
                             .align(Alignment.BottomStart)

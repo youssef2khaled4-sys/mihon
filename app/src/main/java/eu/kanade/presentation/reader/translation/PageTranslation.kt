@@ -112,6 +112,9 @@ object PageTranslator {
     /** Tiles overlap so a line cut by a boundary is still read whole in one of them. */
     private const val TILE_OVERLAP = 160
 
+    /** How many bubbles of one page may be asked for on their own after a whole-page reply. */
+    private const val MAX_PAGE_REASKS = 6
+
     /** Languages whose model is already downloaded in this process. */
     private val modelsReady = HashSet<String>()
 
@@ -530,6 +533,24 @@ object PageTranslator {
             if (each.isNotEmpty()) {
                 translated = each
                 engine = "gemini"
+            } else {
+                val refused = failures.firstOrNull { TranslationStore.isRateLimited(it) }
+                if (refused != null) {
+                    // His key is out of quota for now. Handing the page to the free online engine
+                    // instead would send it somewhere he did not choose, so the page waits.
+                    return Run(
+                        result = PageTranslationResult(
+                            blocks = emptyList(),
+                            error = "مفتاحك وصل لحده دلوقتي: $refused",
+                            retryable = true,
+                        ),
+                        pageWidth = width,
+                        pageHeight = height,
+                        runs = traced,
+                        raw = raw,
+                        units = units,
+                    )
+                }
             }
         }
         if (translated == null && engineChoice != TranslationEngine.DEVICE) {
@@ -572,6 +593,8 @@ object PageTranslator {
         for ((index, unit) in units.withIndex()) {
             val current = finished[index]
             if (!current.isNullOrBlank() && current.any { it in '\u0600'..'\u06FF' }) continue
+            // The provider has refused: one line asked again is one more refusal, so stop asking.
+            if (failures.any { TranslationStore.isRateLimited(it) }) continue
             retried += index
             // A line with nothing to draw is asked again as the whole balloon it sits in: a shouted
             // name split off on its own line came back empty and left the English showing under the
@@ -795,19 +818,28 @@ object PageTranslator {
     ): Map<Int, String> {
         val out = HashMap<Int, String>()
         onStatus("بترجم الصفحة كلها...")
+        var refused: String? = null
         if (engine == "gemini" && !apiKey.isNullOrBlank()) {
             val reply = GeminiTranslator.translate(apiKey, numbered, DIALECT)
-            reply.error?.let { failures += it }
+            refused = reply.error
             reply.lines?.forEach { (id, text) -> if (text.isNotBlank()) out[id] = text }
         } else {
             val reply = OnlineTranslator.translate(numbered)
-            reply.error?.let { failures += it }
+            refused = reply.error
             reply.lines?.forEach { (id, text) -> if (text.isNotBlank()) out[id] = text }
         }
+        if (refused != null) {
+            failures += refused
+            // The page's one request was refused. Asking again for each of its bubbles is exactly
+            // the burst that burns his quota, so the page goes back to the pass, which waits.
+            return out
+        }
+        var asked = 0
         for ((id, text) in numbered) {
             // A cancelled pass asks for nothing more: the page it was working on is dropped, and the
             // request already on the wire is the last one he pays for.
             coroutineContext.ensureActive()
+            if (asked >= MAX_PAGE_REASKS) break
             val got = out[id]
             if (!got.isNullOrBlank() && !latinRun.containsMatchIn(got)) continue
             val window = numbered.filter { it.first == id || it.first == id - 1 || it.first == id + 1 }
@@ -822,6 +854,7 @@ object PageTranslator {
             } else {
                 OnlineTranslator.translate(listOf(id to text)).lines?.get(id)
             }
+            asked++
             if (!again.isNullOrBlank() && again.any { it in '\u0600'..'\u06FF' }) out[id] = again
         }
         return out
@@ -852,10 +885,19 @@ object PageTranslator {
             if (engine == "gemini" && !apiKey.isNullOrBlank()) {
                 val reply = GeminiTranslator.translate(apiKey, window, DIALECT, focus = id)
                 got = reply.lines?.get(id)
-                reply.error?.let { failures += "Gemini: $it" }
+                val why = reply.error
+                if (why != null) {
+                    failures += "Gemini: $why"
+                    if (TranslationStore.isRateLimited(why)) return out
+                }
             } else {
                 val reply = OnlineTranslator.translate(window)
                 got = reply.lines?.get(id)
+                val why = reply.error
+                if (why != null) {
+                    failures += "أونلاين: $why"
+                    if (TranslationStore.isRateLimited(why)) return out
+                }
                 if (got.isNullOrBlank()) {
                     // The window reply lost this id: ask for the line alone before giving up on it.
                     val single = OnlineTranslator.translate(listOf(line))

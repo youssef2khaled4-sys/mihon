@@ -2,6 +2,7 @@ package eu.kanade.presentation.reader
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -149,6 +150,7 @@ private fun SlidersGlyph(
 fun ChapterPassChip(
     done: Int,
     total: Int,
+    note: String?,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -160,11 +162,20 @@ fun ChapterPassChip(
         tonalElevation = 2.dp,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "الترجمة $done/$total",
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(start = 14.dp),
-            )
+            Column(modifier = Modifier.padding(start = 14.dp, top = 5.dp, bottom = 5.dp)) {
+                Text(
+                    text = "الترجمة $done/$total",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                // Only while it is true: a provider that is making us wait, in one quiet line.
+                if (note != null) {
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(top = 1.dp),
+                    )
+                }
+            }
             Text(
                 text = "✕",
                 style = MaterialTheme.typography.labelLarge,
