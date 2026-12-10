@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageErrorView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.reader.viewer.gateUntilTranslated
 import eu.kanade.tachiyomi.ui.reader.viewer.processStripImage
 import eu.kanade.tachiyomi.util.system.dpToPx
 import kotlinx.coroutines.Dispatchers
@@ -201,6 +202,7 @@ class WebtoonPageHolder(
                         cropBorders = viewer.longStrip.cropBorders,
                     ),
                 )
+                frame.gateUntilTranslated(viewer.activity, page)
                 removeErrorLayout()
             }
         } catch (e: Throwable) {

@@ -325,7 +325,9 @@ class ReaderViewModel(
     // Whether he has translation switched on for this reading session. The page-change collector
     // below clears the button label on every page, which must not switch translation off: that is
     // exactly why the following pages never translated by themselves.
-    private var translationOn = false
+
+    /** Whether translation is on for this reading session; the page gate reads it. */
+    var translationOn = false
 
     private val _translationShown = MutableStateFlow(false)
 

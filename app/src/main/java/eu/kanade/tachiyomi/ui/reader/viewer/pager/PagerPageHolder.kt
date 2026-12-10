@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageErrorView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderPageImageView
 import eu.kanade.tachiyomi.ui.reader.viewer.ReaderProgressIndicator
+import eu.kanade.tachiyomi.ui.reader.viewer.gateUntilTranslated
 import eu.kanade.tachiyomi.ui.reader.viewer.processPagedImage
 import eu.kanade.tachiyomi.widget.ViewPagerAdapter
 import kotlinx.coroutines.Dispatchers
@@ -170,6 +171,7 @@ class PagerPageHolder(
                         landscapeZoom = viewer.paged.page.landscapeZoom,
                     ),
                 )
+                gateUntilTranslated(viewer.activity, page)
                 if (!isAnimated) {
                     pageBackground = background
                 }
