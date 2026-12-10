@@ -255,6 +255,21 @@ fun TranslationEngineDialog(
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("خلفية الترجمة", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(look.fill.label, style = MaterialTheme.typography.bodySmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LetteringFill.entries.forEach { option ->
+                        Choice(
+                            label = option.label,
+                            selected = look.fill == option,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onLookChange(look.copy(fill = option)) },
+                        )
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("حجم الترجمة", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                     Text("${look.sizePercent}%", style = MaterialTheme.typography.bodyMedium)
                 }

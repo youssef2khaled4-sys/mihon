@@ -1007,9 +1007,22 @@ object PageTranslator {
         }
         val fits = fitsAt(layout)
 
-        // No fill: the artwork behind the Arabic stays exactly as it is. A box in the bubble's own
-        // colour still covered the panel and the drawing around the text, which is not the page he
-        // is reading. The text colour follows the sampled bubble instead, so white on a dark panel.
+        // Nothing behind the Arabic by default: the artwork stays exactly as it is, because a box in
+        // the bubble's own colour still covered the panel and the drawing around the text. The text
+        // colour follows the sampled bubble instead, so white on a dark panel. He can put the
+        // bubble's colour back from the sheet when a line sits over busy art.
+        if (look.fill == LetteringFill.PAPER) {
+            val radius = maxOf(4f, inset * 1.4f)
+            canvas.drawRoundRect(
+                box,
+                radius,
+                radius,
+                Paint().apply {
+                    color = paper
+                    isAntiAlias = true
+                },
+            )
+        }
         canvas.save()
         // Last resort only: with the text measured against the box, nothing should reach this.
         canvas.clipRect(box)

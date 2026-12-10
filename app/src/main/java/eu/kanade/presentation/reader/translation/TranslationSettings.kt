@@ -52,6 +52,8 @@ object TranslationSettings {
             showBeforeTranslation = prefs.getBoolean("show_before_translation", false),
             autoPageTurn = prefs.getBoolean("auto_page_turn", false),
             fromLanguage = prefs.getString("from_language", "auto") ?: "auto",
+            fill = LetteringFill.entries.firstOrNull { it.name == prefs.getString("fill", null) }
+                ?: LetteringFill.TRANSPARENT,
         )
     }
 
@@ -66,6 +68,7 @@ object TranslationSettings {
             .putBoolean("show_before_translation", look.showBeforeTranslation)
             .putBoolean("auto_page_turn", look.autoPageTurn)
             .putString("from_language", look.fromLanguage)
+            .putString("fill", look.fill.name)
             .apply()
     }
 
