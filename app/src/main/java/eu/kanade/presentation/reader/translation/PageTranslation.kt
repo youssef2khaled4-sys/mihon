@@ -216,7 +216,8 @@ object PageTranslator {
         apiKey: String? = null,
         engine: TranslationEngine = TranslationEngine.ONLINE,
         look: TranslationLook = TranslationLook(),
-    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine, look).result
+        batch: Boolean = false,
+    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine, look, batch).result
 
     /**
      * The page as JSON: the page size, every recogniser's raw block, line and word rects with their
@@ -405,6 +406,7 @@ object PageTranslator {
         apiKey: String? = null,
         engineChoice: TranslationEngine = TranslationEngine.ONLINE,
         look: TranslationLook = TranslationLook(),
+        batch: Boolean = false,
     ): Run {
         val width = bitmap.width.coerceAtLeast(1)
         val height = bitmap.height.coerceAtLeast(1)
@@ -525,7 +527,7 @@ object PageTranslator {
         // dead backend costs a little quality, never the page.
         if (engineChoice == TranslationEngine.AI_KEY && !apiKey.isNullOrBlank()) {
             onStatus("بترجم بمفتاحك...")
-            val each = translateBubbles(numbered, "gemini", apiKey, look.careful, onStatus, failures)
+            val each = translateBubbles(numbered, "gemini", apiKey, look.careful, onStatus, failures, batch)
             if (each.isNotEmpty()) {
                 translated = each
                 engine = "gemini"
@@ -533,7 +535,7 @@ object PageTranslator {
         }
         if (translated == null && engineChoice != TranslationEngine.DEVICE) {
             onStatus("بترجم أونلاين...")
-            val each = translateBubbles(numbered, "online", null, look.careful, onStatus, failures)
+            val each = translateBubbles(numbered, "online", null, look.careful, onStatus, failures, batch)
             if (each.isNotEmpty()) {
                 translated = each
                 engine = "online"
@@ -781,6 +783,46 @@ object PageTranslator {
      * what reads word for word. With [careful] the key engine gets a second pass over each bubble
      * with its first Arabic as the reference, at roughly double the cost.
      */
+    // The whole page in one request: every bubble with its id, and the bubbles around it as the
+    // context the model reads. This is the shape the background pass over a chapter uses, because a
+    // chapter is twenty pages of bubbles and one request per bubble does not finish. A bubble the
+    // single reply drops, or hands back in Latin, is asked for on its own afterwards.
+    private suspend fun translateBubblesAtOnce(
+        numbered: List<Pair<Int, String>>,
+        engine: String,
+        apiKey: String?,
+        onStatus: (String) -> Unit,
+        failures: MutableList<String>,
+    ): Map<Int, String> {
+        val out = HashMap<Int, String>()
+        onStatus("بترجم الصفحة كلها...")
+        val reply = if (engine == "gemini" && !apiKey.isNullOrBlank()) {
+            GeminiTranslator.translate(apiKey, numbered, DIALECT)
+        } else {
+            OnlineTranslator.translate(numbered)
+        }
+        reply.error?.let { failures += it }
+        reply.lines?.forEach { (id, text) -> if (text.isNotBlank()) out[id] = text }
+        for ((id, text) in numbered) {
+            val got = out[id]
+            if (!got.isNullOrBlank() && !latinRun.containsMatchIn(got)) continue
+            val window = numbered.filter { it.first == id || it.first == id - 1 || it.first == id + 1 }
+            val again = if (engine == "gemini" && !apiKey.isNullOrBlank()) {
+                GeminiTranslator.translate(
+                    apiKey,
+                    if (window.isEmpty()) listOf(id to text) else window,
+                    DIALECT,
+                    focus = id,
+                    refine = got,
+                ).lines?.get(id)
+            } else {
+                OnlineTranslator.translate(listOf(id to text)).lines?.get(id)
+            }
+            if (!again.isNullOrBlank() && again.any { it in '\u0600'..'\u06FF' }) out[id] = again
+        }
+        return out
+    }
+
     private suspend fun translateBubbles(
         numbered: List<Pair<Int, String>>,
         engine: String,
@@ -788,7 +830,9 @@ object PageTranslator {
         careful: Boolean,
         onStatus: (String) -> Unit,
         failures: MutableList<String>,
+        batch: Boolean = false,
     ): Map<Int, String> {
+        if (batch) return translateBubblesAtOnce(numbered, engine, apiKey, onStatus, failures)
         val out = HashMap<Int, String>()
         fun windowAt(position: Int): List<Pair<Int, String>> {
             val from = (position - 1).coerceAtLeast(0)

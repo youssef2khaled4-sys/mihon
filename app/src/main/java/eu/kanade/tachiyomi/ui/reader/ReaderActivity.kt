@@ -80,6 +80,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.zacsweers.metro.Inject
 import eu.kanade.domain.base.BasePreferences
+import eu.kanade.presentation.reader.ChapterPassChip
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.OrientationSelectDialog
 import eu.kanade.presentation.reader.ReaderContentOverlay
@@ -260,6 +261,7 @@ class ReaderActivity : BaseActivity() {
             val brightness by settingsViewModel.brightness.collectAsState()
             val navigation = settingsViewModel.navigation.collectAsState().value
             val translationShown by viewModel.translationShown.collectAsState()
+            val chapterPass by viewModel.chapterPass.collectAsState()
 
             val backgroundColor = remember(general.theme) { Color(baseContext.readerBackgroundColor(general.theme)) }
             val colorOverlayBlendMode = remember(colorOverlayMode) {
@@ -370,6 +372,25 @@ class ReaderActivity : BaseActivity() {
                 ReaderNavigationOverlay(state = navigationOverlayState)
 
                 AppBars(state = state)
+
+                LaunchedEffect(chapterPass?.running, chapterPass?.note) {
+                    val pass = chapterPass
+                    if (pass != null && !pass.running && pass.note != null) {
+                        Toast.makeText(this@ReaderActivity, "الترجمة: ${pass.note}", Toast.LENGTH_LONG).show()
+                    }
+                }
+
+                chapterPass?.takeIf { it.running }?.let { pass ->
+                    ChapterPassChip(
+                        done = pass.done,
+                        total = pass.total,
+                        onStop = { viewModel.stopChapterPass() },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .navigationBarsPadding()
+                            .padding(start = 12.dp, bottom = 72.dp),
+                    )
+                }
 
                 if (traceVisible) {
                     TranslationTracePanel(

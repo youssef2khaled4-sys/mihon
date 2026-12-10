@@ -25,9 +25,11 @@ import eu.kanade.domain.manga.model.readingMode
 import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
+import eu.kanade.presentation.reader.translation.ChapterPassState
 import eu.kanade.presentation.reader.translation.PageTranslator
 import eu.kanade.presentation.reader.translation.TranslationEngine
 import eu.kanade.presentation.reader.translation.TranslationLook
+import eu.kanade.presentation.reader.translation.TranslationStore
 import eu.kanade.presentation.reader.translation.TranslationTrace
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -347,6 +349,13 @@ class ReaderViewModel(
     /** Whether the page on screen is showing the translated image rather than the original. */
     val translationShown = _translationShown.asStateFlow()
 
+    private val _chapterPass = MutableStateFlow<ChapterPassState?>(null)
+
+    /** The background pass over the open chapter: pages done out of total, or null when idle. */
+    val chapterPass = _chapterPass.asStateFlow()
+
+    private var chapterPassJob: Job? = null
+
     init {
         // To save state
         state.map { it.viewerChapters?.currChapter }
@@ -360,6 +369,7 @@ class ReaderViewModel(
                     currentChapter.requestedPage = currentChapter.chapter.lastPageRead
                 }
                 chapterId = currentChapter.chapter.id
+                maybeStartChapterPass(currentChapter)
             }
             .launchIn(viewModelScope)
 
@@ -1081,6 +1091,11 @@ class ReaderViewModel(
     /** A translated page: the page image with the Arabic drawn on it. */
     private class TranslatedPage(val image: ByteArray)
 
+    private companion object {
+        /** A breath between pages of the background pass, so his key is not hammered. */
+        const val CHAPTER_PAGE_GAP_MS = 400L
+    }
+
     /** Recently translated pages, so showing the translation again needs no second OCR pass. */
     private val translatedPages = object : LinkedHashMap<ReaderPage, TranslatedPage>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ReaderPage, TranslatedPage>?): Boolean {
@@ -1091,6 +1106,150 @@ class ReaderViewModel(
     private sealed interface TranslationOutcome {
         class Done(val image: ByteArray, val note: String?) : TranslationOutcome
         class Failed(val error: String, val retryable: Boolean) : TranslationOutcome
+    }
+
+    /**
+     * Translates every page of the open chapter in the background, one request per page, one page at
+     * a time. Pages appear as they land, the reader never waits on it, and a page that is already
+     * translated on disk is shown at once instead of being paid for again.
+     */
+    fun maybeStartChapterPass(chapter: ReaderChapter) {
+        if (!autoTranslate) return
+        val pages = chapter.pages ?: return
+        if (pages.isEmpty()) return
+        val url = chapter.chapter.url
+        if (_chapterPass.value?.chapterUrl == url && chapterPassJob?.isActive == true) return
+        chapterPassJob?.cancel()
+        _chapterPass.value = ChapterPassState(url, chapter.chapter.name, pages.size, 0, 0, true)
+        chapterPassJob = viewModelScope.launch {
+            // A pass started from the constructor must not touch a field declared further down.
+            delay(600)
+            val key = TranslationStore.settingsKey(look, autoTranslationEngine)
+            var done = 0
+            var failed = 0
+            var streak = 0
+            var note: String? = null
+            val retry = ArrayList<ReaderPage>()
+            fun report() {
+                _chapterPass.value = ChapterPassState(
+                    url,
+                    chapter.chapter.name,
+                    pages.size,
+                    done,
+                    failed,
+                    running = true,
+                    note = note,
+                )
+            }
+            suspend fun onePage(page: ReaderPage): TranslationOutcome? {
+                if (page is InsertPage) return null
+                if (translatedPages[page] != null) return null
+                val cached = TranslationStore.load(context, url, page.index, key)
+                if (cached != null) {
+                    install(page, cached)
+                    return null
+                }
+                var waited = 0
+                while (page.status != Page.State.Ready && waited < 60) {
+                    delay(250)
+                    waited++
+                }
+                if (page.status != Page.State.Ready) {
+                    return TranslationOutcome.Failed("الصفحة مش جاهزة", retryable = true)
+                }
+                if (autoTranslationPage === page) return null
+                // The page in front of him is the reader's own job: it is the one page that also
+                // gets the careful re-read at the top of the dial, so the pass leaves it alone.
+                val now = state.value
+                val onScreen = now.viewerChapters?.currChapter?.pages?.getOrNull(now.currentPage - 1)
+                if (onScreen === page) return null
+                val outcome = withContext(Dispatchers.IO) {
+                    translateAndRender(page, {}, autoTranslationKey, autoTranslationEngine, batch = true)
+                }
+                if (outcome is TranslationOutcome.Done) {
+                    TranslationStore.save(context, url, page.index, key, outcome.image)
+                    install(page, outcome.image)
+                }
+                return outcome
+            }
+            TranslationTrace.add("الفصل: بدأت ${pages.size} صفحة")
+            for (page in pages) {
+                if (!autoTranslate) {
+                    note = "اتوقفت"
+                    break
+                }
+                when (val outcome = onePage(page)) {
+                    null -> done++
+                    is TranslationOutcome.Failed -> {
+                        failed++
+                        retry += page
+                        if (TranslationStore.isRateLimited(outcome.error)) {
+                            streak++
+                            note = "المزود بيرفض، بهدي شوية"
+                            report()
+                            delay(if (streak == 1) 5000L else 15000L)
+                            if (streak >= 3) {
+                                note = "وقفنا: المزود رفض $streak مرات"
+                                break
+                            }
+                        } else {
+                            streak = 0
+                        }
+                    }
+                    else -> done++
+                }
+                report()
+                delay(CHAPTER_PAGE_GAP_MS)
+            }
+            if (retry.isNotEmpty() && autoTranslate && note == null) {
+                note = "بحاول في اللي فشل"
+                report()
+                for (page in retry) {
+                    if (!autoTranslate) break
+                    when (onePage(page)) {
+                        null, is TranslationOutcome.Done -> {
+                            failed = (failed - 1).coerceAtLeast(0)
+                            done++
+                        }
+                        else -> Unit
+                    }
+                    report()
+                    delay(CHAPTER_PAGE_GAP_MS)
+                }
+            }
+            _chapterPass.value = ChapterPassState(
+                url,
+                chapter.chapter.name,
+                pages.size,
+                done,
+                failed,
+                running = false,
+                note = note,
+            )
+            TranslationTrace.add("الفصل خلص: $done/${pages.size} · فشل $failed")
+        }
+    }
+
+    /** Stops the background pass where it is; the pages already done stay. */
+    fun stopChapterPass() {
+        chapterPassJob?.cancel()
+        chapterPassJob = null
+        val now = _chapterPass.value ?: return
+        _chapterPass.value = now.copy(running = false, note = "اتوقفت")
+        TranslationTrace.add("الفصل: وقفناه")
+    }
+
+    /** Puts a finished page in place, and on screen at once when it is the page he is reading. */
+    private fun install(page: ReaderPage, image: ByteArray) {
+        translatedPages[page] = TranslatedPage(image)
+        page.translatedStream = { ByteArrayInputStream(image) }
+        val current = state.value
+        val onScreen = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
+        if (onScreen === page) {
+            translationOn = true
+            _translationShown.value = true
+            reloadPage(page)
+        }
     }
 
     /**
@@ -1307,6 +1466,7 @@ class ReaderViewModel(
         onStatus: (String) -> Unit,
         apiKey: String?,
         engine: TranslationEngine,
+        batch: Boolean = false,
     ): TranslationOutcome {
         if (page.status != Page.State.Ready) {
             return TranslationOutcome.Failed("الصفحة مش جاهزة: ${page.status}", retryable = true)
@@ -1324,7 +1484,9 @@ class ReaderViewModel(
         // This bitmap is ours: decoded from the page stream just above, never one of the image
         // loader's. Release it here so a translation pass does not leave a full page bitmap behind.
         return try {
-            val result = runCatching { PageTranslator.translate(bitmap, onStatus, apiKey, engine, look) }
+            val result = runCatching {
+                PageTranslator.translate(bitmap, onStatus, apiKey, engine, look, batch = batch)
+            }
                 .getOrElse { e ->
                     return TranslationOutcome.Failed(
                         "خطأ: ${e.javaClass.simpleName}: ${e.message}",

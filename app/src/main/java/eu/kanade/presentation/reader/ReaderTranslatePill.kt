@@ -140,3 +140,39 @@ private fun SlidersGlyph(
         }
     }
 }
+
+/**
+ * The chapter pass, said quietly: pages done out of total, and a cross to stop it. It sits away from
+ * the page and never takes a tap meant for the reader.
+ */
+@Composable
+fun ChapterPassChip(
+    done: Int,
+    total: Int,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        tonalElevation = 2.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "الترجمة $done/$total",
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(start = 14.dp),
+            )
+            Text(
+                text = "✕",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier
+                    .pointerInput(Unit) { detectTapGestures { onStop() } }
+                    .semantics { contentDescription = "وقّف ترجمة الفصل" }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
