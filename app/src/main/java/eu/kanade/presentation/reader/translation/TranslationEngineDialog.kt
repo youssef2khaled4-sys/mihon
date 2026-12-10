@@ -65,9 +65,20 @@ fun TranslationEngineDialog(
                         Text(text = option.label, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+                if (engine == TranslationEngine.AI_KEY) {
+                    GeminiTranslator.model?.let { id ->
+                        Text(
+                            text = "الموديل: $id",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
                 Text(
-                    text = if (engine == TranslationEngine.AI_KEY && !hasKey) {
-                        "مفيش مفتاح محفوظ، فهيترجم أونلاين لحد ما تحط مفتاح."
+                    text = if (engine == TranslationEngine.AI_KEY && !hasKey && key.isNotBlank()) {
+                        "المفتاح اللي كتبته لسه مش متحفظ، دوس حفظ."
+                    } else if (engine == TranslationEngine.AI_KEY && !hasKey) {
+                        "مفيش مفتاح محفوظ، فهيترجم أونلاين لحد ما تحفظ مفتاح."
                     } else {
                         "لو المحرك اللي مختاره فشل، بيرجع للأونلاين وبعدها للترجمة على الجهاز، مش بيفشل الصفحة."
                     },

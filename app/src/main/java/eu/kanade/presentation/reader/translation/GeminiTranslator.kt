@@ -18,8 +18,26 @@ import java.util.concurrent.TimeUnit
  * The key is the user's own. It travels in a header, never in the URL, and is never logged.
  */
 object GeminiTranslator {
-    const val MODEL = "gemini-2.5-flash"
+    /**
+     * The model is not hardcoded: Google retires ids for new keys, so the key is asked what it can
+     * use, a flash-tier model is picked from the answer and remembered. A 404 on the remembered id
+     * means it was retired too, so it is asked again and the call retried once.
+     */
+    @Volatile
+    var model: String? = null
+
     private const val ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
+
+    /** Preferred first, then any other flash model the key offers. */
+    private val preferred = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3-flash",
+        "gemini-3-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-flash-latest",
+    )
 
     class Outcome(val lines: Map<Int, String>?, val error: String?)
 
@@ -55,7 +73,16 @@ object GeminiTranslator {
                     .put("maxOutputTokens", 4096),
             )
         }
-        val payload = call(key, body.toString())
+        var id = model ?: resolveModel(key)?.first
+        if (id == null) return@withContext Outcome(null, lastResolveError ?: "مش قادر أجيب موديل للمفتاح ده")
+        var payload = call(key, id, body.toString())
+        if (payload.error != null && payload.error.contains("404")) {
+            // The id was retired under us: ask again and retry the same request once.
+            model = null
+            id = resolveModel(key)?.first
+            if (id == null) return@withContext Outcome(null, lastResolveError ?: payload.error)
+            payload = call(key, id, body.toString())
+        }
         if (payload.error != null) return@withContext Outcome(null, payload.error)
         val parsed = parseReply(payload.text.orEmpty(), lines.map { it.first })
         if (parsed == null) {
@@ -65,8 +92,59 @@ object GeminiTranslator {
         }
     }
 
+    /** What the key offers, as (id, displayName) pairs, and the reason when it offers nothing. */
+    @Volatile
+    private var lastResolveError: String? = null
+
+    suspend fun resolveModel(key: String): Pair<String, String>? = withContext(Dispatchers.IO) {
+        lastResolveError = null
+        val request = Request.Builder()
+            .url(ENDPOINT)
+            .header("x-goog-api-key", key)
+            .get()
+            .build()
+        val body = try {
+            client.newCall(request).execute().use { response ->
+                val payload = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    lastResolveError = providerError(payload, response.code)
+                    return@withContext null
+                }
+                payload
+            }
+        } catch (e: Exception) {
+            lastResolveError = "${e.javaClass.simpleName}: ${e.message}"
+            return@withContext null
+        }
+        val names = runCatching {
+            val models = JSONObject(body).optJSONArray("models") ?: JSONArray()
+            val usable = ArrayList<Pair<String, String>>()
+            for (index in 0 until models.length()) {
+                val entry = models.optJSONObject(index) ?: continue
+                val name = entry.optString("name").removePrefix("models/")
+                if (name.isEmpty()) continue
+                val methods = entry.optJSONArray("supportedGenerationMethods") ?: continue
+                if (!methods.toString().contains("generateContent")) continue
+                if (name.contains("embedding") || name.contains("aqa") || name.contains("imagen")) continue
+                usable += name to entry.optString("displayName")
+            }
+            usable
+        }.getOrNull() ?: emptyList()
+        if (names.isEmpty()) {
+            lastResolveError = "المفتاح مش شايف أي موديل بيقبل generateContent"
+            return@withContext null
+        }
+        val chosen = preferred.firstOrNull { wanted -> names.any { it.first == wanted } }
+            ?: names.map { it.first }.firstOrNull { it.contains("flash") }
+            ?: names.first().first
+        model = chosen
+        chosen to (names.firstOrNull { it.first == chosen }?.second ?: chosen)
+    }
+
     /** The smallest possible request, so the user learns plainly whether the key works. */
     suspend fun testKey(key: String): String? = withContext(Dispatchers.IO) {
+        val chosen = model ?: resolveModel(key)?.first
+        if (chosen == null) return@withContext lastResolveError ?: "مش قادر أجيب موديل للمفتاح ده"
         val body = JSONObject().apply {
             put(
                 "contents",
@@ -76,14 +154,14 @@ object GeminiTranslator {
             )
             put("generationConfig", JSONObject().put("temperature", 0.0).put("maxOutputTokens", 16))
         }
-        call(key, body.toString()).error
+        call(key, chosen, body.toString()).error
     }
 
     private class Payload(val text: String?, val error: String?)
 
-    private fun call(key: String, body: String): Payload {
+    private fun call(key: String, id: String, body: String): Payload {
         val request = Request.Builder()
-            .url("$ENDPOINT/$MODEL:generateContent")
+            .url("$ENDPOINT/$id:generateContent")
             .header("x-goog-api-key", key)
             .post(body.toRequestBody(jsonType))
             .build()
@@ -113,7 +191,7 @@ object GeminiTranslator {
                 "الـ Generative Language API مش مفعّل على مشروع المفتاح"
             message.contains("location is not supported", ignoreCase = true) ->
                 "جوجل بترفض الطلبات من الدولة دي، ومصر من الدول اللي بتترفض"
-            code == 404 -> "الموديل $MODEL مش متاح للمفتاح ده"
+            code == 404 -> "الموديل اللي بيستخدمه التطبيق مش متاح للمفتاح ده"
             code == 429 -> "عدّيت الحد المسموح، استنى شوية وجرب تاني"
             code == 401 -> "المفتاح مرفوض"
             code == 403 -> "المفتاح مش مسموح له يستخدم الخدمة دي"

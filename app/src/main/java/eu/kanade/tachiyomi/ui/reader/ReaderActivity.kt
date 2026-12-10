@@ -228,6 +228,7 @@ class ReaderActivity : BaseActivity() {
         translationHasKey = TranslationKeyStore.hasKey(this)
         translationEngine = TranslationSettings.engine(this)
         translationAutoNext = TranslationSettings.autoNext(this)
+        GeminiTranslator.model = TranslationSettings.geminiModel(this)
         viewModel.autoTranslate = translationAutoNext
 
         setComposeContent {
@@ -361,7 +362,11 @@ class ReaderActivity : BaseActivity() {
                             TranslationKeyStore.clearKey(this@ReaderActivity)
                             translationHasKey = false
                         },
-                        onTest = { key -> GeminiTranslator.testKey(key) },
+                        onTest = { key ->
+                            val error = GeminiTranslator.testKey(key)
+                            GeminiTranslator.model?.let { TranslationSettings.setGeminiModel(this@ReaderActivity, it) }
+                            error
+                        },
                         onDismiss = { showTranslationSettings = false },
                     )
                 }

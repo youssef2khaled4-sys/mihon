@@ -346,8 +346,9 @@ object PageTranslator {
             .sortedByDescending { it.second }
             .map { it.first }
             .take(3)
-        var probe: Tile? = null
-        var primary: Triple<Recognizer, MlKitText?, Int>? = null
+        var probeTile: Tile? = null
+        var primaryRun: Triple<Recognizer, MlKitText?, Int>? = null
+        var probeScores: List<Triple<Recognizer, MlKitText?, Int>> = emptyList()
         for (candidate in probes) {
             val scored = ArrayList<Triple<Recognizer, MlKitText?, Int>>()
             for (recognizer in recognizers) {
@@ -357,11 +358,14 @@ object PageTranslator {
             }
             val best = scored.filter { it.second != null }.maxByOrNull { it.third }
             if (best != null && best.third >= MIN_TEXT) {
-                probe = candidate
-                primary = best
+                probeTile = candidate
+                primaryRun = best
+                probeScores = scored
                 break
             }
         }
+        val probe = probeTile
+        val primary = primaryRun
         if (probe == null || primary == null) {
             return Run(
                 result = PageTranslationResult(
@@ -376,7 +380,7 @@ object PageTranslator {
             )
         }
         // The best other script is read too, so Chinese credits on an English page still translate.
-        val secondary = scored
+        val secondary = probeScores
             .filter { it.first.language != primary.first.language && it.third >= MIN_TEXT }
             .maxByOrNull { it.third }
             ?.first

@@ -19,6 +19,7 @@ object TranslationSettings {
     private const val PREFS = "translation_engine"
     private const val PREF_ENGINE = "engine"
     private const val PREF_AUTO_NEXT = "auto_next"
+    private const val PREF_GEMINI_MODEL = "gemini_model"
 
     fun engine(context: Context): TranslationEngine = TranslationEngine.from(
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PREF_ENGINE, null),
@@ -32,6 +33,17 @@ object TranslationSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(PREF_AUTO_NEXT, on)
+            .apply()
+    }
+
+    /** The model id the key offered last time, so the app does not ask again on every start. */
+    fun geminiModel(context: Context): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getString(PREF_GEMINI_MODEL, null)
+
+    fun setGeminiModel(context: Context, id: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(PREF_GEMINI_MODEL, id)
             .apply()
     }
 
