@@ -202,7 +202,7 @@ class WebtoonPageHolder(
                         cropBorders = viewer.longStrip.cropBorders,
                     ),
                 )
-                frame.gateUntilTranslated(viewer.activity, page)
+                page?.let { frame.gateUntilTranslated(viewer.activity, it) }
                 removeErrorLayout()
             }
         } catch (e: Throwable) {
