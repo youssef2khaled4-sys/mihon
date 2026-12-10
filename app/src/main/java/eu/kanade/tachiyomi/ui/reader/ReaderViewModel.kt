@@ -28,6 +28,7 @@ import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.reader.translation.PageTranslator
 import eu.kanade.presentation.reader.translation.TranslationEngine
 import eu.kanade.presentation.reader.translation.TranslationLook
+import eu.kanade.presentation.reader.translation.TranslationTrace
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -321,6 +322,7 @@ class ReaderViewModel(
     private var autoTranslationKey: String? = null
     private var autoTranslationEngine: TranslationEngine = TranslationEngine.ONLINE
     private var autoTranslationJob: Job? = null
+    private var autoTranslationPage: ReaderPage? = null
 
     // Whether he has translation switched on for this reading session. The page-change collector
     // below clears the button label on every page, which must not switch translation off: that is
@@ -590,6 +592,10 @@ class ReaderViewModel(
         updateChapterProgress(selectedChapter, page)
 
         // Translation follows him page by page until he turns it off.
+        TranslationTrace.pageChange()
+        TranslationTrace.add(
+            "صفحة ${page.index + 1} · ${page.status} · تلقائي=$autoTranslate · شغالة=$translationOn",
+        )
         translatePageOnChange()
 
         if (selectedChapter != getCurrentChapter()) {
@@ -1077,6 +1083,16 @@ class ReaderViewModel(
     }
 
     /**
+     * The engine and key the auto pass uses before he has translated anything by hand, so the very
+     * first page he lands on is translated with the engine he picked rather than a guess.
+     */
+    fun setTranslationDefaults(apiKey: String?, engine: TranslationEngine) {
+        autoTranslationKey = apiKey
+        autoTranslationEngine = engine
+        TranslationTrace.add("افتراضي: ${engineLabel(engine)} · مفتاح=${!apiKey.isNullOrBlank()}")
+    }
+
+    /**
      * Translates the page on screen and draws the Arabic over the bubbles it came from. The page is
      * shown again with that image; [showOriginal] puts the untouched page back.
      */
@@ -1130,23 +1146,46 @@ class ReaderViewModel(
      * nothing when it cannot: the page itself is never held back by it.
      */
     fun translatePageOnChange() {
-        if (!autoTranslate || !translationOn) return
+        // The switch in the sheet is the whole condition. It used to need a manual translate first,
+        // which meant a fresh reading session, or one tap on "show original", silently stopped the
+        // following pages while the switch still read on.
+        if (!autoTranslate) {
+            TranslationTrace.auto("متوقف: المفتاح مقفول")
+            return
+        }
         val current = state.value
-        val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
+        val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
+        if (page == null) {
+            TranslationTrace.auto("متوقف: مفيش صفحة ${current.currentPage}")
+            return
+        }
         if (page is InsertPage) return
         translatedPages[page]?.let { cached ->
+            TranslationTrace.auto("من الكاش: صفحة ${page.index + 1}")
             applyTranslation(page, cached.image)
             return
         }
+        if (autoTranslationPage === page && autoTranslationJob?.isActive == true) {
+            TranslationTrace.auto("شغالة خلاص على صفحة ${page.index + 1}")
+            return
+        }
         autoTranslationJob?.cancel()
+        autoTranslationPage = page
         autoTranslationJob = viewModelScope.launch {
+            TranslationTrace.auto("بدأت صفحة ${page.index + 1} · ${page.status}")
             var waited = 0
             while (page.status != Page.State.Ready && waited < 60) {
                 delay(250)
                 waited++
             }
-            if (page.status != Page.State.Ready) return@launch
-            if (!autoTranslate || !translationOn) return@launch
+            if (page.status != Page.State.Ready) {
+                TranslationTrace.auto("وقفت: الصفحة مش جاهزة (${page.status})")
+                return@launch
+            }
+            if (!autoTranslate) {
+                TranslationTrace.auto("وقفت: المفتاح اتقفل")
+                return@launch
+            }
             val onStatus: (String) -> Unit = { }
             var outcome = withContext(Dispatchers.IO) {
                 translateAndRender(page, onStatus, autoTranslationKey, autoTranslationEngine)
@@ -1160,9 +1199,12 @@ class ReaderViewModel(
                 attempts++
             }
             when (outcome) {
-                is TranslationOutcome.Failed ->
+                is TranslationOutcome.Failed -> {
+                    TranslationTrace.auto("فشلت: ${outcome.error}")
                     eventChannel.trySend(Event.PageTranslationNotice("الصفحة دي ما اترجمتش، تقدر تدوس ترجمة"))
+                }
                 is TranslationOutcome.Done -> {
+                    TranslationTrace.auto("خلصت صفحة ${page.index + 1}")
                     translatedPages[page] = TranslatedPage(outcome.image)
                     applyTranslation(page, outcome.image)
                     eventChannel.trySend(Event.PageTranslationEngine(engineLabel(autoTranslationEngine)))
@@ -1208,6 +1250,7 @@ class ReaderViewModel(
         val current = state.value
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
         if (translatedPages[page] == null) return
+        TranslationTrace.add("رجعت الأصل على صفحة ${page.index + 1}")
         page.translatedStream = null
         autoTranslationJob?.cancel()
         translationOn = false
@@ -1259,6 +1302,7 @@ class ReaderViewModel(
     }
 
     private fun applyTranslation(page: ReaderPage, image: ByteArray) {
+        TranslationTrace.add("رسمت العربية على صفحة ${page.index + 1}")
         translationOn = true
         page.translatedStream = { ByteArrayInputStream(image) }
         _translationShown.value = true

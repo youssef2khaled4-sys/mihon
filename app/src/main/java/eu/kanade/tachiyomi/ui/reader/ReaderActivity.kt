@@ -21,18 +21,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -92,6 +98,7 @@ import eu.kanade.presentation.reader.translation.TranslationEngine
 import eu.kanade.presentation.reader.translation.TranslationEngineDialog
 import eu.kanade.presentation.reader.translation.TranslationKeyStore
 import eu.kanade.presentation.reader.translation.TranslationSettings
+import eu.kanade.presentation.reader.translation.TranslationTrace
 import eu.kanade.presentation.reader.translation.writeTranslationDump
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
@@ -177,6 +184,9 @@ class ReaderActivity : BaseActivity() {
     private var translationRetryable by mutableStateOf(false)
     private var showTranslationSettings by mutableStateOf(false)
     private var translationHasKey by mutableStateOf(false)
+
+    /** The long press panel: what the reader thinks is true about translation right now. */
+    private var traceVisible by mutableStateOf(false)
     private var translationEngine by mutableStateOf(TranslationEngine.ONLINE)
     private var translationAutoNext by mutableStateOf(true)
     private var autoTurnJob: Job? = null
@@ -237,6 +247,7 @@ class ReaderActivity : BaseActivity() {
         GeminiTranslator.model = TranslationSettings.geminiModel(this)
         viewModel.autoTranslate = translationAutoNext
         viewModel.look = TranslationSettings.look(this)
+        viewModel.setTranslationDefaults(TranslationKeyStore.loadKey(this), translationEngine)
 
         setComposeContent {
             val state by viewModel.state.collectAsState()
@@ -336,6 +347,7 @@ class ReaderActivity : BaseActivity() {
                         onClick = {
                             if (translationShown) viewModel.showOriginal() else translateWithKey()
                         },
+                        onLongClick = { traceVisible = true },
                     )
                 }
 
@@ -346,6 +358,22 @@ class ReaderActivity : BaseActivity() {
                 ReaderNavigationOverlay(state = navigationOverlayState)
 
                 AppBars(state = state)
+
+                if (traceVisible) {
+                    TranslationTracePanel(
+                        engine = translationEngine,
+                        dial = viewModel.look.quality,
+                        careful = viewModel.look.careful,
+                        autoTranslate = viewModel.autoTranslate,
+                        translationOn = viewModel.translationOn,
+                        showingArabic = translationShown,
+                        onClose = { traceVisible = false },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.82f))
+                            .padding(12.dp),
+                    )
+                }
 
                 if (showTranslationSettings) {
                     TranslationEngineDialog(
@@ -909,12 +937,20 @@ class ReaderActivity : BaseActivity() {
     // still coming: a touch cancels it, and lifting the finger asks for it again.
     private fun scheduleAutoTurn() {
         autoTurnJob?.cancel()
-        if (!viewModel.look.autoPageTurn) return
-        if (!viewModel.translationShown.value) return
+        if (!viewModel.look.autoPageTurn) {
+            TranslationTrace.add("تقليب: المفتاح مقفول")
+            return
+        }
+        if (!viewModel.translationShown.value) {
+            TranslationTrace.add("تقليب: مستني عربية على الصفحة")
+            return
+        }
+        TranslationTrace.add("تقليب: اتظبط على ${autoTurnDelayMs}ms")
         autoTurnJob = lifecycleScope.launch {
             delay(autoTurnDelayMs)
             if (!viewModel.look.autoPageTurn) return@launch
             if (!viewModel.translationShown.value) return@launch
+            TranslationTrace.add("تقليب: نقلت الصفحة")
             viewer?.moveForward()
         }
     }
@@ -926,7 +962,10 @@ class ReaderActivity : BaseActivity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> cancelAutoTurn()
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                if (autoTurnJob?.isActive == true) TranslationTrace.add("تقليب: اتلغى بصباعه")
+                cancelAutoTurn()
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> scheduleAutoTurn()
             else -> Unit
         }
@@ -1217,3 +1256,45 @@ private fun viewerColorFilter(grayscale: Boolean, invertedColors: Boolean): Colo
 }
 
 private const val NANOS_PER_SECOND = 1_000_000_000f
+
+/**
+ * The diagnostic behind a long press on the translate control: the facts the reader is acting on,
+ * then the trace newest first, so a page that did nothing can be explained from his own phone.
+ */
+@Composable
+private fun TranslationTracePanel(
+    engine: eu.kanade.presentation.reader.translation.TranslationEngine,
+    dial: Int,
+    careful: Boolean,
+    autoTranslate: Boolean,
+    translationOn: Boolean,
+    showingArabic: Boolean,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.pointerInput(Unit) { detectTapGestures { onClose() } }) {
+        Text(
+            text = "التشخيص · دوس في أي حاجة تقفل",
+            style = MaterialTheme.typography.titleSmall,
+            color = Color.White,
+        )
+        Text(
+            text = "المحرك: ${engine.shortLabel} · القراءة: $dial (${if (careful) "متأني" else "عادي"})\n" +
+                "تلقائي: $autoTranslate · شغالة: $translationOn · بتعرض عربية: $showingArabic\n" +
+                "تغييرات الصفحات: ${TranslationTrace.pageChanges} · آخر محاولة: ${TranslationTrace.lastAutoOutcome}",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFFFFE082),
+            modifier = Modifier.padding(vertical = 6.dp),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            TranslationTrace.snapshot().forEach { line ->
+                Text(text = line, style = MaterialTheme.typography.bodySmall, color = Color.White)
+            }
+        }
+    }
+}

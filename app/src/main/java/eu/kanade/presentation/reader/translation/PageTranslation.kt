@@ -475,7 +475,10 @@ object PageTranslator {
             val current = finished[index]
             if (!current.isNullOrBlank() && current.any { it in '\u0600'..'\u06FF' }) continue
             retried += index
-            val again = retryLine(unit, engine, apiKey, engineChoice, failures)
+            // A line with nothing to draw is asked again as the whole balloon it sits in: a shouted
+            // name split off on its own line came back empty and left the English showing under the
+            // Arabic.
+            val again = retryLine(unit, balloonText(units, index), engine, apiKey, engineChoice, failures)
             if (!again.isNullOrBlank()) finished[index] = again
         }
         var guardChanged = 0
@@ -612,27 +615,55 @@ object PageTranslator {
      * back exactly one line per input line, that language falls back to one line at a time, so a
      * missing or extra line can never shift a translation onto the wrong bubble.
      */
+    // The whole balloon one line belongs to: every unit that shares its column and sits within a
+    // couple of line heights of it, in reading order. Handing the model the balloon instead of the
+    // fragment is what keeps a name from being translated on its own.
+    private fun balloonText(units: List<RawBlock>, index: Int): String {
+        val host = units[index]
+        val box = host.box
+        val height = box.height().coerceAtLeast(1)
+        val width = box.width().coerceAtLeast(1)
+        val parts = ArrayList<RawBlock>()
+        for ((i, other) in units.withIndex()) {
+            if (other.language != host.language) continue
+            if (i == index) {
+                parts += other
+                continue
+            }
+            val gap = when {
+                other.box.bottom < box.top -> box.top - other.box.bottom
+                other.box.top > box.bottom -> other.box.top - box.bottom
+                else -> 0
+            }
+            val overlap = min(other.box.right, box.right) - max(other.box.left, box.left)
+            val share = overlap.toFloat() / min(other.box.width(), width).coerceAtLeast(1)
+            if (gap <= 2 * height && share >= 0.15f) parts += other
+        }
+        return parts.sortedBy { it.box.top }.take(6).joinToString(" ") { it.text }
+    }
+
     // One line again, on the engine that was used and then on the device, for a line left in Latin.
     private suspend fun retryLine(
         unit: RawBlock,
+        text: String,
         engine: String,
         apiKey: String?,
         engineChoice: TranslationEngine,
         failures: MutableList<String>,
     ): String? {
         if (engine == "gemini" && !apiKey.isNullOrBlank()) {
-            val again = GeminiTranslator.translate(apiKey, listOf(0 to unit.text), DIALECT)
+            val again = GeminiTranslator.translate(apiKey, listOf(0 to text), DIALECT)
             again.lines?.get(0)?.takeIf { it.isNotBlank() }?.let { return it }
             again.error?.let { failures += "Gemini سطر: $it" }
         }
         if (engineChoice != TranslationEngine.DEVICE) {
-            val again = OnlineTranslator.translate(listOf(0 to unit.text))
+            val again = OnlineTranslator.translate(listOf(0 to text))
             again.lines?.get(0)?.takeIf { it.isNotBlank() }?.let { return it }
             again.error?.let { failures += "أونلاين سطر: $it" }
         }
         return try {
             ensureModel(unit.language) {}
-            translateBlock(unit.language, unit.text, failures)
+            translateBlock(unit.language, text, failures)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -640,6 +671,13 @@ object PageTranslator {
             null
         }
     }
+
+    /** A run of Latin letters: the shape that should never reach the page inside Arabic. */
+    private val latinRun = Regex("[A-Za-z]{2,}")
+
+    private val SPELL_IT_OUT =
+        "(اكتب الرد كله بحروف عربية. أي كلمة أو اسم أجنبي اكتبه بحروف عربية زي ما بيتنطق، " +
+            "من غير أي حرف إنجليزي خالص)"
 
     /**
      * Bubble by bubble, each one carrying the bubbles next to it as context: a line read alone is
@@ -679,7 +717,27 @@ object PageTranslator {
                     single.error?.let { failures += "أونلاين: $it" }
                 }
             }
-            if (!got.isNullOrBlank()) out[id] = got
+            if (!got.isNullOrBlank()) {
+                // A bubble that comes back with Latin letters inside it is asked once more on its
+                // own, with the words spelled out; whatever is still Latin after that is
+                // transliterated by the guard before it is drawn.
+                var text = got
+                if (latinRun.containsMatchIn(text)) {
+                    onStatus("بصلّح كلمة إنجليزية...")
+                    TranslationTrace.add("فقاعة فيها إنجليزي، بطلبها تاني")
+                    val ask = text + "\n" + SPELL_IT_OUT
+                    val again = if (engine == "gemini" && !apiKey.isNullOrBlank()) {
+                        GeminiTranslator.translate(apiKey, window, DIALECT, focus = id, refine = ask)
+                            .lines?.get(id)
+                    } else {
+                        OnlineTranslator.translate(listOf(id to ask)).lines?.get(id)
+                    }
+                    if (!again.isNullOrBlank() && again.any { it in '\u0600'..'\u06FF' }) {
+                        text = again
+                    }
+                }
+                out[id] = text
+            }
         }
         if (careful && engine == "gemini" && !apiKey.isNullOrBlank()) {
             for ((position, line) in numbered.withIndex()) {
