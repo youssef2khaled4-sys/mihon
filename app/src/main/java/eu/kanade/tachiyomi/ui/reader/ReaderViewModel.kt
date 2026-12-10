@@ -314,6 +314,9 @@ class ReaderViewModel(
     /** Follows the page he moves to: translate that page too, while translation is on. */
     var autoTranslate: Boolean = true
 
+    /** The optional second pass over each bubble, asked for in the settings. */
+    var carefulReread: Boolean = false
+
     private var autoTranslationKey: String? = null
     private var autoTranslationEngine: TranslationEngine = TranslationEngine.ONLINE
     private var autoTranslationJob: Job? = null
@@ -1231,7 +1234,7 @@ class ReaderViewModel(
         // This bitmap is ours: decoded from the page stream just above, never one of the image
         // loader's. Release it here so a translation pass does not leave a full page bitmap behind.
         return try {
-            val result = runCatching { PageTranslator.translate(bitmap, onStatus, apiKey, engine) }
+            val result = runCatching { PageTranslator.translate(bitmap, onStatus, apiKey, engine, carefulReread) }
                 .getOrElse { e ->
                     return TranslationOutcome.Failed(
                         "خطأ: ${e.javaClass.simpleName}: ${e.message}",

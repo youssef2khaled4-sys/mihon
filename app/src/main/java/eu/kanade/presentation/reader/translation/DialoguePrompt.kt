@@ -36,3 +36,41 @@ fun dialoguePrompt(lines: List<Pair<Int, String>>, dialect: TranslationDialect):
     val scene = lines.joinToString("\n") { (id, text) -> "$id|$text" }
     return rules + "\n\nالحوار:\n" + scene
 }
+
+/**
+ * One bubble, translated with the bubbles around it: the shape the reference app describes (each
+ * balloon read beside the ones next to it) and what keeps a line from being translated on its own.
+ * [focus] is the id to answer, [previous] is the first Arabic of that id when this is the careful
+ * re-read pass.
+ */
+fun bubblePrompt(
+    focus: Int,
+    window: List<Pair<Int, String>>,
+    dialect: TranslationDialect,
+    previous: String? = null,
+): String {
+    val target = when (dialect) {
+        TranslationDialect.MODERN_STANDARD -> "العربية الفصحى المبسطة"
+        TranslationDialect.EGYPTIAN -> "العربية المصرية العامية"
+    }
+    val rules = """
+        أنت مترجم مانهوا محترف. الحوار التالي مقتطف من صفحة، كل سطر له id، والسياق من الفقاعات اللي قبله وبعده.
+        - ترجم السطر رقم $focus فقط، وافهمه من الفقاعات اللي حواليه عشان النبرة والمعنى يبقوا صح.
+        - اكتب كلامًا طبيعيًا كما يتكلم شخص، وانقل المعنى والنبرة لا الكلمات.
+        - الأوامر تفضل أوامر بصيغة الأمر: "اقبضوا عليهم!" مش "القبض عليهم!"، والتعجب يفضل تعجب.
+        - ابعد عن التراكيب الجامدة: "أنت شجاع" أو "عندك شجاعة" أحسن من "لديك الشجاعة".
+        - استخدم عربية محترمة: ممنوع أي ألفاظ كفرية أو بذيئة، وأعد صياغة السطر بأدب يحفظ معناه بدل حذفه.
+        - اجعل السطر قصيرًا يناسب فقاعة الكلام، بلا شرح أو إضافات.
+    """.trimIndent()
+    val answer = "أعِد سطرًا واحدًا فقط بالشكل: $focus|النص، من غير أي سطر تاني."
+    val refine = if (previous == null) {
+        ""
+    } else {
+        """
+        دي ترجمة أولى للسطر $focus، حسّنها لتكون عربية طبيعية زي ما بيتكلم بها الناس، وبنفس المعنى:
+        $previous
+        """.trimIndent()
+    }
+    val scene = window.joinToString("\n") { (id, text) -> "$id|$text" }
+    return listOf(rules, answer, refine, "الحوار:\n$scene").filter { it.isNotBlank() }.joinToString("\n\n")
+}

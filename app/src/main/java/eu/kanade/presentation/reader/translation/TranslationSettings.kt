@@ -20,6 +20,7 @@ object TranslationSettings {
     private const val PREF_ENGINE = "engine"
     private const val PREF_AUTO_NEXT = "auto_next"
     private const val PREF_GEMINI_MODEL = "gemini_model"
+    private const val PREF_CAREFUL = "careful_reread"
 
     fun engine(context: Context): TranslationEngine = TranslationEngine.from(
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PREF_ENGINE, null),
@@ -33,6 +34,17 @@ object TranslationSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(PREF_AUTO_NEXT, on)
+            .apply()
+    }
+
+    /** A second pass over each bubble with its first Arabic as reference. Off by default: double cost. */
+    fun carefulReread(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_CAREFUL, false)
+
+    fun setCarefulReread(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREF_CAREFUL, on)
             .apply()
     }
 

@@ -177,6 +177,7 @@ class ReaderActivity : BaseActivity() {
     private var translationHasKey by mutableStateOf(false)
     private var translationEngine by mutableStateOf(TranslationEngine.ONLINE)
     private var translationAutoNext by mutableStateOf(true)
+    private var translationCareful by mutableStateOf(false)
     private var readingModeToast: Toast? = null
     private val displayRefreshHost by lazy { DisplayRefreshHost(readerPreferences) }
     private val navigationOverlayState = ReaderNavigationOverlayState()
@@ -230,6 +231,8 @@ class ReaderActivity : BaseActivity() {
         translationAutoNext = TranslationSettings.autoNext(this)
         GeminiTranslator.model = TranslationSettings.geminiModel(this)
         viewModel.autoTranslate = translationAutoNext
+        translationCareful = TranslationSettings.carefulReread(this)
+        viewModel.carefulReread = translationCareful
 
         setComposeContent {
             val state by viewModel.state.collectAsState()
@@ -345,6 +348,12 @@ class ReaderActivity : BaseActivity() {
                         engine = translationEngine,
                         hasKey = translationHasKey,
                         autoNext = translationAutoNext,
+                        careful = translationCareful,
+                        onCarefulChange = {
+                            TranslationSettings.setCarefulReread(this@ReaderActivity, it)
+                            translationCareful = it
+                            viewModel.carefulReread = it
+                        },
                         onAutoNextChange = {
                             TranslationSettings.setAutoNext(this@ReaderActivity, it)
                             translationAutoNext = it

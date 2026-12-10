@@ -53,6 +53,8 @@ object GeminiTranslator {
         key: String,
         lines: List<Pair<Int, String>>,
         dialect: TranslationDialect,
+        focus: Int? = null,
+        refine: String? = null,
     ): Outcome = withContext(Dispatchers.IO) {
         if (lines.isEmpty()) return@withContext Outcome(emptyMap(), null)
         val body = JSONObject().apply {
@@ -61,7 +63,18 @@ object GeminiTranslator {
                 JSONArray().put(
                     JSONObject().put(
                         "parts",
-                        JSONArray().put(JSONObject().put("text", dialoguePrompt(lines, dialect))),
+                        JSONArray().put(
+                            JSONObject().put(
+                                "text",
+                                if (focus ==
+                                    null
+                                ) {
+                                    dialoguePrompt(lines, dialect)
+                                } else {
+                                    bubblePrompt(focus, lines, dialect, refine)
+                                },
+                            ),
+                        ),
                     ),
                 ),
             )
@@ -84,7 +97,10 @@ object GeminiTranslator {
             payload = call(key, id, body.toString())
         }
         if (payload.error != null) return@withContext Outcome(null, payload.error)
-        val parsed = parseReply(payload.text.orEmpty(), lines.map { it.first })
+        val parsed = parseReply(
+            payload.text.orEmpty(),
+            if (focus == null) lines.map { it.first } else listOf(focus),
+        )
         if (parsed == null) {
             Outcome(null, "رد الموديل مش مطابق: لازم سطر واحد لكل id")
         } else {

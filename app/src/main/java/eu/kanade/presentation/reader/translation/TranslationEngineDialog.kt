@@ -34,6 +34,8 @@ fun TranslationEngineDialog(
     hasKey: Boolean,
     autoNext: Boolean,
     onAutoNextChange: (Boolean) -> Unit,
+    careful: Boolean,
+    onCarefulChange: (Boolean) -> Unit,
     onEngineChange: (TranslationEngine) -> Unit,
     onSave: (String) -> Unit,
     onRemove: () -> Unit,
@@ -98,6 +100,24 @@ fun TranslationEngineDialog(
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onCarefulChange(!careful) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Switch(checked = careful, onCheckedChange = { onCarefulChange(it) })
+                    Text(
+                        text = "مراجعة تانية أدق (أبطأ، بضعف التكلفة، على مفتاحك بس)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                Text(
+                    text = "الأونلاين بيبعت نص الصفحة لجوجل. لو عايز كل حاجة على الجهاز اختار «على الجهاز (ML Kit)».",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
                 OutlinedTextField(
                     value = key,
                     onValueChange = {

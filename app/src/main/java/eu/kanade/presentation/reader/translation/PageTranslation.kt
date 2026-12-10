@@ -213,7 +213,8 @@ object PageTranslator {
         onStatus: (String) -> Unit = {},
         apiKey: String? = null,
         engine: TranslationEngine = TranslationEngine.ONLINE,
-    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine).result
+        careful: Boolean = false,
+    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine, careful).result
 
     /**
      * The page as JSON: the page size, every recogniser's raw block, line and word rects with their
@@ -328,6 +329,7 @@ object PageTranslator {
         onStatus: (String) -> Unit = {},
         apiKey: String? = null,
         engineChoice: TranslationEngine = TranslationEngine.ONLINE,
+        careful: Boolean = false,
     ): Run {
         val width = bitmap.width.coerceAtLeast(1)
         val height = bitmap.height.coerceAtLeast(1)
@@ -426,22 +428,18 @@ object PageTranslator {
         // dead backend costs a little quality, never the page.
         if (engineChoice == TranslationEngine.AI_KEY && !apiKey.isNullOrBlank()) {
             onStatus("بترجم بمفتاحك...")
-            val generated = GeminiTranslator.translate(apiKey, numbered, DIALECT)
-            if (generated.lines != null) {
-                translated = generated.lines
+            val each = translateBubbles(numbered, "gemini", apiKey, careful, onStatus, failures)
+            if (each.isNotEmpty()) {
+                translated = each
                 engine = "gemini"
-            } else {
-                generated.error?.let { failures += "Gemini: $it" }
             }
         }
         if (translated == null && engineChoice != TranslationEngine.DEVICE) {
             onStatus("بترجم أونلاين...")
-            val online = OnlineTranslator.translate(numbered)
-            if (online.lines != null) {
-                translated = online.lines
+            val each = translateBubbles(numbered, "online", null, careful, onStatus, failures)
+            if (each.isNotEmpty()) {
+                translated = each
                 engine = "online"
-            } else {
-                online.error?.let { failures += "أونلاين: $it" }
             }
         }
         if (translated == null) {
@@ -641,6 +639,63 @@ object PageTranslator {
             failures += "جهاز سطر: ${e.javaClass.simpleName}: ${e.message}"
             null
         }
+    }
+
+    /**
+     * Bubble by bubble, each one carrying the bubbles next to it as context: a line read alone is
+     * what reads word for word. With [careful] the key engine gets a second pass over each bubble
+     * with its first Arabic as the reference, at roughly double the cost.
+     */
+    private suspend fun translateBubbles(
+        numbered: List<Pair<Int, String>>,
+        engine: String,
+        apiKey: String?,
+        careful: Boolean,
+        onStatus: (String) -> Unit,
+        failures: MutableList<String>,
+    ): Map<Int, String> {
+        val out = HashMap<Int, String>()
+        fun windowAt(position: Int): List<Pair<Int, String>> {
+            val from = (position - 1).coerceAtLeast(0)
+            val to = (position + 1).coerceAtMost(numbered.size - 1)
+            return numbered.subList(from, to + 1)
+        }
+        for ((position, line) in numbered.withIndex()) {
+            onStatus("بترجم الفقاعات... ${position + 1}/${numbered.size}")
+            val id = line.first
+            val window = windowAt(position)
+            var got: String? = null
+            if (engine == "gemini" && !apiKey.isNullOrBlank()) {
+                val reply = GeminiTranslator.translate(apiKey, window, DIALECT, focus = id)
+                got = reply.lines?.get(id)
+                reply.error?.let { failures += "Gemini: $it" }
+            } else {
+                val reply = OnlineTranslator.translate(window)
+                got = reply.lines?.get(id)
+                if (got.isNullOrBlank()) {
+                    // The window reply lost this id: ask for the line alone before giving up on it.
+                    val single = OnlineTranslator.translate(listOf(line))
+                    got = single.lines?.get(id)
+                    single.error?.let { failures += "أونلاين: $it" }
+                }
+            }
+            if (!got.isNullOrBlank()) out[id] = got
+        }
+        if (careful && engine == "gemini" && !apiKey.isNullOrBlank()) {
+            for ((position, line) in numbered.withIndex()) {
+                val first = out[line.first] ?: continue
+                onStatus("مراجعة تانية... ${position + 1}/${numbered.size}")
+                val again = GeminiTranslator.translate(
+                    apiKey,
+                    windowAt(position),
+                    DIALECT,
+                    focus = line.first,
+                    refine = first,
+                )
+                again.lines?.get(line.first)?.takeIf { it.isNotBlank() }?.let { out[line.first] = it }
+            }
+        }
+        return out
     }
 
     private suspend fun translateScene(units: List<RawBlock>, failures: MutableList<String>): Map<Int, String> {
