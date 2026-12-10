@@ -324,6 +324,9 @@ class ReaderViewModel(
     private var autoTranslationJob: Job? = null
     private var autoTranslationPage: ReaderPage? = null
 
+    /** Automatic attempts per page: a page that fails is tried once more, never in a loop. */
+    private val autoAttempts = HashMap<ReaderPage, Int>()
+
     private val _gateHeld = MutableStateFlow<ReaderPage?>(null)
 
     /**
@@ -1188,6 +1191,7 @@ class ReaderViewModel(
         }
         autoTranslationJob?.cancel()
         autoTranslationPage = page
+        autoAttempts[page] = (autoAttempts[page] ?: 0) + 1
         autoTranslationJob = viewModelScope.launch {
             TranslationTrace.auto("بدأت صفحة ${page.index + 1} · ${page.status}")
             var waited = 0
@@ -1227,6 +1231,19 @@ class ReaderViewModel(
                     _gateHeld.value = null
                     reloadPage(page)
                     TranslationTrace.auto("رجعت الصفحة واضحة من غير ستارة")
+                    // One more try on its own, once, a few seconds later: a dark page that failed
+                    // once should not wait for his finger on every page of the chapter.
+                    if ((autoAttempts[page] ?: 1) < 2) {
+                        TranslationTrace.auto("محاولة تانية بعد ٣ ثواني")
+                        viewModelScope.launch {
+                            delay(3000)
+                            if (!autoTranslate) return@launch
+                            val now = state.value
+                            val onScreen = now.viewerChapters?.currChapter?.pages
+                                ?.getOrNull(now.currentPage - 1)
+                            if (onScreen === page) translatePageOnChange()
+                        }
+                    }
                     eventChannel.trySend(Event.PageTranslationNotice("الصفحة دي ما اترجمتش، تقدر تدوس ترجمة"))
                 }
                 is TranslationOutcome.Done -> {

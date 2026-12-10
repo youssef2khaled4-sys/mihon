@@ -1007,16 +1007,9 @@ object PageTranslator {
         }
         val fits = fitsAt(layout)
 
-        val radius = maxOf(4f, inset * 1.4f)
-        canvas.drawRoundRect(
-            box,
-            radius,
-            radius,
-            Paint().apply {
-                color = paper
-                isAntiAlias = true
-            },
-        )
+        // No fill: the artwork behind the Arabic stays exactly as it is. A box in the bubble's own
+        // colour still covered the panel and the drawing around the text, which is not the page he
+        // is reading. The text colour follows the sampled bubble instead, so white on a dark panel.
         canvas.save()
         // Last resort only: with the text measured against the box, nothing should reach this.
         canvas.clipRect(box)
