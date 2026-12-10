@@ -193,12 +193,16 @@ fun TranslationEngineDialog(
 
                 SectionTitle("الصور")
                 Text("قراءة الصور", style = MaterialTheme.typography.bodyMedium)
+                // The dial is the careful re-read, and the re-read only exists on his own key. With
+                // the other two engines it would be a control that lies, so it says so instead.
+                val dialWorks = engine == TranslationEngine.AI_KEY && hasKey
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("سريع", style = MaterialTheme.typography.labelSmall)
                     Slider(
                         value = look.quality.toFloat(),
                         onValueChange = { onLookChange(look.copy(quality = it.toInt())) },
                         valueRange = 0f..100f,
+                        enabled = dialWorks,
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 8.dp),
@@ -210,8 +214,13 @@ fun TranslationEngineDialog(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    text = "قراءة أدق لكل سطر، وبيرجع يقرأ السطر أكبر لو مش متأكد: أقل سطور بتتوه، " +
-                        "من ثانيتين لستة في الصفحة. الطرف التاني أسرع وأخف.",
+                    text = if (dialWorks) {
+                        "قراءة أدق لكل سطر، وبيرجع يقرأ السطر أكبر لو مش متأكد: أقل سطور بتتوه، " +
+                            "من ثانيتين لستة في الصفحة. الطرف التاني أسرع وأخف."
+                    } else {
+                        "المستوى ده بيشتغل مع مفتاحك بس، لأنه بيخلي المحرك يقرا الفقاعة مرتين. " +
+                            "أونلاين وعلى الجهاز بيترجموا مرة واحدة."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                 )
 
