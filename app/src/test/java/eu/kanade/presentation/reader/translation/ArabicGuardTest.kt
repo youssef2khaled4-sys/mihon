@@ -57,6 +57,28 @@ class ArabicGuardTest {
     }
 
     @Test
+    fun `latin fragments inside an Arabic line are transliterated and the junk is dropped`() {
+        val line = "هؤلاء الرجال هم TWINW MOON] DEACON أعلى مرتبة من يان من قبل!"
+        val cleaned = ArabicGuard.clean(line)
+        assertTrue(cleaned.changed)
+        assertFalse(cleaned.text.contains("["))
+        assertFalse(cleaned.text.contains("]"))
+        assertFalse(Regex("[A-Za-z]").containsMatchIn(cleaned.text))
+        assertTrue(cleaned.text.contains("مون"))
+        assertTrue(cleaned.text.contains("دياكون"))
+        assertTrue(cleaned.text.contains("هؤلاء الرجال هم"))
+    }
+
+    @Test
+    fun `a fragment with digits or separators is dropped, not transliterated`() {
+        val cleaned = ArabicGuard.clean("هذا الرجل من [S-RANK] | X_9")
+        assertFalse(Regex("[A-Za-z]").containsMatchIn(cleaned.text))
+        assertFalse(cleaned.text.contains("|"))
+        assertTrue(cleaned.text.startsWith("هذا الرجل من"))
+        assertTrue(cleaned.text.contains("رانك"))
+    }
+
+    @Test
     fun `ordinary dialogue is left alone`() {
         val line = "هذا الرجل في الرداء الأسود. إنه مع جماعة القمر الأحمر!"
         val cleaned = ArabicGuard.clean(line)

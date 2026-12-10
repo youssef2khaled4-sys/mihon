@@ -310,6 +310,14 @@ class ReaderViewModel(
     // Dispatchers.Main.immediate while the ViewModel is still being constructed, so every field it
     // touches has to be initialised above it. Declared below init, this was null and opening a
     // chapter crashed.
+
+    /** Follows the page he moves to: translate that page too, while translation is on. */
+    var autoTranslate: Boolean = true
+
+    private var autoTranslationKey: String? = null
+    private var autoTranslationEngine: TranslationEngine = TranslationEngine.ONLINE
+    private var autoTranslationJob: Job? = null
+
     private val _translationShown = MutableStateFlow(false)
 
     /** Whether the page on screen is showing the translated image rather than the original. */
@@ -569,6 +577,9 @@ class ReaderViewModel(
 
         // Save last page read and mark as read if needed
         updateChapterProgress(selectedChapter, page)
+
+        // Translation follows him page by page until he turns it off.
+        translatePageOnChange()
 
         if (selectedChapter != getCurrentChapter()) {
             logcat { "Setting ${selectedChapter.chapter.url} as active" }
@@ -1059,6 +1070,8 @@ class ReaderViewModel(
      * shown again with that image; [showOriginal] puts the untouched page back.
      */
     fun translatePage(apiKey: String? = null, engine: TranslationEngine = TranslationEngine.ONLINE) {
+        autoTranslationKey = apiKey
+        autoTranslationEngine = engine
         val current = state.value
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
         viewModelScope.launch {
@@ -1084,6 +1097,46 @@ class ReaderViewModel(
                     applyTranslation(page, outcome.image)
                     // A null message closes the dialog; a note names whatever was left alone.
                     eventChannel.send(Event.PageTranslation(outcome.note))
+                }
+            }
+        }
+    }
+
+    /**
+     * Translates the page he just moved to, while translation is on and the setting allows it. It
+     * never runs ahead of the page on screen, waits for the page image instead of failing, and says
+     * nothing when it cannot: the page itself is never held back by it.
+     */
+    fun translatePageOnChange() {
+        if (!autoTranslate || !_translationShown.value) return
+        val current = state.value
+        val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
+        if (page is InsertPage) return
+        translatedPages[page]?.let { cached ->
+            applyTranslation(page, cached.image)
+            return
+        }
+        autoTranslationJob?.cancel()
+        autoTranslationJob = viewModelScope.launch {
+            var waited = 0
+            while (page.status != Page.State.Ready && waited < 60) {
+                delay(250)
+                waited++
+            }
+            if (page.status != Page.State.Ready) return@launch
+            if (!autoTranslate || !_translationShown.value) return@launch
+            val onStatus: (String) -> Unit = { message ->
+                eventChannel.trySend(Event.PageTranslationStatus(message))
+            }
+            val outcome = withContext(Dispatchers.IO) {
+                translateAndRender(page, onStatus, autoTranslationKey, autoTranslationEngine)
+            }
+            when (outcome) {
+                is TranslationOutcome.Failed ->
+                    eventChannel.trySend(Event.PageTranslationStatus("الصفحة دي ما اترجمتش، دوس ترجمة لو عايزها"))
+                is TranslationOutcome.Done -> {
+                    translatedPages[page] = TranslatedPage(outcome.image)
+                    applyTranslation(page, outcome.image)
                 }
             }
         }
@@ -1120,6 +1173,7 @@ class ReaderViewModel(
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
         if (translatedPages[page] == null) return
         page.translatedStream = null
+        autoTranslationJob?.cancel()
         _translationShown.value = false
         reloadPage(page)
     }

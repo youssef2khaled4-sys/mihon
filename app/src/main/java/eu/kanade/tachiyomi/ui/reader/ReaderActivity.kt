@@ -176,6 +176,7 @@ class ReaderActivity : BaseActivity() {
     private var showTranslationSettings by mutableStateOf(false)
     private var translationHasKey by mutableStateOf(false)
     private var translationEngine by mutableStateOf(TranslationEngine.ONLINE)
+    private var translationAutoNext by mutableStateOf(true)
     private var readingModeToast: Toast? = null
     private val displayRefreshHost by lazy { DisplayRefreshHost(readerPreferences) }
     private val navigationOverlayState = ReaderNavigationOverlayState()
@@ -226,6 +227,8 @@ class ReaderActivity : BaseActivity() {
 
         translationHasKey = TranslationKeyStore.hasKey(this)
         translationEngine = TranslationSettings.engine(this)
+        translationAutoNext = TranslationSettings.autoNext(this)
+        viewModel.autoTranslate = translationAutoNext
 
         setComposeContent {
             val state by viewModel.state.collectAsState()
@@ -340,6 +343,12 @@ class ReaderActivity : BaseActivity() {
                     TranslationEngineDialog(
                         engine = translationEngine,
                         hasKey = translationHasKey,
+                        autoNext = translationAutoNext,
+                        onAutoNextChange = {
+                            TranslationSettings.setAutoNext(this@ReaderActivity, it)
+                            translationAutoNext = it
+                            viewModel.autoTranslate = it
+                        },
                         onEngineChange = {
                             TranslationSettings.setEngine(this@ReaderActivity, it)
                             translationEngine = it

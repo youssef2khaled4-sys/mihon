@@ -9,6 +9,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +32,8 @@ import kotlinx.coroutines.launch
 fun TranslationEngineDialog(
     engine: TranslationEngine,
     hasKey: Boolean,
+    autoNext: Boolean,
+    onAutoNextChange: (Boolean) -> Unit,
     onEngineChange: (TranslationEngine) -> Unit,
     onSave: (String) -> Unit,
     onRemove: () -> Unit,
@@ -71,6 +74,19 @@ fun TranslationEngineDialog(
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 4.dp),
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onAutoNextChange(!autoNext) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Switch(checked = autoNext, onCheckedChange = { onAutoNextChange(it) })
+                    Text(
+                        text = "ترجمة الصفحات اللي بعدها تلقائيًا",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
                 OutlinedTextField(
                     value = key,
                     onValueChange = {

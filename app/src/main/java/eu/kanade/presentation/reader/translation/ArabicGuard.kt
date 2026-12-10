@@ -80,6 +80,72 @@ object ArabicGuard {
         Rule(word("حقير|وسخ|زبالة"), "دنيء"),
     )
 
+    /**
+     * Latin letters inside an Arabic line. A fragment that reads as a name is transliterated into
+     * Arabic letters, and anything that is not a word (brackets, pipes, underscores, digits mixed in)
+     * is dropped. A line never leaves with Latin, brackets or separators in it.
+     */
+    private val junk = Regex("[\\[\\](){}|_~\\\\/^<>*#@`\"'\u200e\u200f]+")
+    private val latinWord = Regex("[A-Za-z][A-Za-z0-9'.\\-]*")
+    private val latinLetter = Regex("[A-Za-z]")
+
+    private val letters = mapOf(
+        'a' to "ا", 'b' to "ب", 'c' to "ك", 'd' to "د", 'e' to "ي", 'f' to "ف", 'g' to "غ",
+        'h' to "ه", 'i' to "ي", 'j' to "ج", 'k' to "ك", 'l' to "ل", 'm' to "م", 'n' to "ن",
+        'o' to "و", 'p' to "ب", 'q' to "ق", 'r' to "ر", 's' to "س", 't' to "ت", 'u' to "و",
+        'v' to "ف", 'w' to "و", 'x' to "كس", 'y' to "ي", 'z' to "ز",
+    )
+
+    private fun transliterate(word: String): String {
+        val lower = word.lowercase()
+        val out = StringBuilder()
+        var i = 0
+        while (i < lower.length) {
+            val two = if (i + 1 < lower.length) lower.substring(i, i + 2) else ""
+            val pair = when (two) {
+                "sh" -> "ش"
+                "ch" -> "تش"
+                "th" -> "ث"
+                "kh" -> "خ"
+                "gh" -> "غ"
+                "ph" -> "ف"
+                "oo" -> "و"
+                "ee" -> "ي"
+                "ou" -> "او"
+                "ck" -> "ك"
+                "qu" -> "كو"
+                "ll" -> "ل"
+                "mm" -> "م"
+                "nn" -> "ن"
+                "tt" -> "ت"
+                "ss" -> "س"
+                else -> null
+            }
+            if (pair != null) {
+                out.append(pair)
+                i += 2
+                continue
+            }
+            out.append(letters[lower[i]] ?: "")
+            i++
+        }
+        return out.toString()
+    }
+
+    /** Latin out of a finished Arabic line: names transliterated, the rest dropped. */
+    private fun latinIn(text: String): String {
+        val withoutJunk = junk.replace(text, " ")
+        val converted = latinWord.replace(withoutJunk) { match ->
+            val word = match.value
+            // Digits inside a fragment mean it is OCR noise, not a name.
+            if (word.any { it.isDigit() } || word.count { it.isLetter() } < 2) " " else " ${transliterate(word)} "
+        }
+        return latinLetter.replace(converted, " ")
+            .replace(Regex(" {2,}"), " ")
+            .replace(Regex("\\s+([،.!؟])")) { it.groupValues[1] }
+            .trim()
+    }
+
     private val rules = blasphemy + obscenity
 
     /** Anything still matching after the rules ran means the line is marked, not dropped. */
@@ -99,6 +165,13 @@ object ArabicGuard {
                 out = rule.pattern.replace(out, rule.replacement)
                 changed = true
                 if (rule.heavy) flagged = true
+            }
+        }
+        if (latinLetter.containsMatchIn(out) || junk.containsMatchIn(out)) {
+            val withoutLatin = latinIn(out)
+            if (withoutLatin != out) {
+                out = withoutLatin
+                changed = true
             }
         }
         if (residual.any { it.containsMatchIn(out) }) flagged = true
