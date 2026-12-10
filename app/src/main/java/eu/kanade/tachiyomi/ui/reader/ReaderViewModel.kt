@@ -1199,6 +1199,7 @@ class ReaderViewModel(
                 TranslationTrace.auto("وقفت: الصفحة مش جاهزة (${page.status})")
                 _gateHeld.value = null
                 reloadPage(page)
+                TranslationTrace.auto("رجعت الصفحة واضحة من غير ستارة")
                 return@launch
             }
             if (!autoTranslate) {
@@ -1225,6 +1226,7 @@ class ReaderViewModel(
                     TranslationTrace.auto("فشلت: ${outcome.error}")
                     _gateHeld.value = null
                     reloadPage(page)
+                    TranslationTrace.auto("رجعت الصفحة واضحة من غير ستارة")
                     eventChannel.trySend(Event.PageTranslationNotice("الصفحة دي ما اترجمتش، تقدر تدوس ترجمة"))
                 }
                 is TranslationOutcome.Done -> {

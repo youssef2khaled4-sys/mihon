@@ -3,6 +3,8 @@ package eu.kanade.presentation.reader.translation
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -272,21 +274,94 @@ object PageTranslator {
         return if (total == 0) 0f else dark.toFloat() / total
     }
 
-    private suspend fun readTile(bitmap: Bitmap, tile: Tile, recognizer: Recognizer): Pair<MlKitText?, String?> {
+    private suspend fun readTile(
+        bitmap: Bitmap,
+        tile: Tile,
+        recognizer: Recognizer,
+        invert: Boolean = false,
+        scale: Float = 1f,
+    ): Pair<MlKitText?, String?> {
         val slice = try {
             Bitmap.createBitmap(bitmap, 0, tile.top, bitmap.width, tile.height)
         } catch (e: Exception) {
             return null to "قص الشريحة فشل: ${e.javaClass.simpleName}: ${e.message}"
         }
+        var prepared: Bitmap? = null
+        val input = try {
+            var ready = slice
+            if (invert) {
+                val flipped = Bitmap.createBitmap(slice.width, slice.height, Bitmap.Config.ARGB_8888)
+                val matrix = ColorMatrix(
+                    floatArrayOf(
+                        -1f, 0f, 0f, 0f, 255f,
+                        0f, -1f, 0f, 0f, 255f,
+                        0f, 0f, -1f, 0f, 255f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                )
+                Canvas(flipped).drawBitmap(
+                    slice,
+                    0f,
+                    0f,
+                    Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) },
+                )
+                prepared = flipped
+                ready = flipped
+            }
+            if (scale != 1f) {
+                val bigger = Bitmap.createScaledBitmap(
+                    ready,
+                    (ready.width * scale).toInt().coerceAtLeast(1),
+                    (ready.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+                if (prepared != null) prepared?.recycle()
+                prepared = bigger
+                ready = bigger
+            }
+            ready
+        } catch (e: Exception) {
+            prepared?.recycle()
+            slice.recycle()
+            return null to "تجهيز الشريحة فشل: ${e.javaClass.simpleName}: ${e.message}"
+        }
         return try {
-            recognizer.client.process(InputImage.fromBitmap(slice, 0)).awaitResult() to null
+            recognizer.client.process(InputImage.fromBitmap(input, 0)).awaitResult() to null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             null to "${e.javaClass.simpleName}: ${e.message}"
         } finally {
+            prepared?.recycle()
             if (slice !== bitmap) slice.recycle()
         }
+    }
+
+    /**
+     * One tile the way a dark, low-contrast page needs it: as it is, then inverted (light text on a
+     * dark panel is what the recogniser refuses), then inverted and enlarged. The first read that
+     * finds real text wins, and the note says which read it took so the panel can show it.
+     */
+    private suspend fun readTileBest(
+        bitmap: Bitmap,
+        tile: Tile,
+        recognizer: Recognizer,
+    ): Triple<MlKitText?, String?, String> {
+        val attempts = listOf(
+            Triple(false, 1f, "عادي"),
+            Triple(true, 1f, "معكوس"),
+            Triple(true, 1.6f, "معكوس ومكبّر"),
+        )
+        var lastError: String? = null
+        for ((invert, scale, note) in attempts) {
+            val (text, error) = readTile(bitmap, tile, recognizer, invert = invert, scale = scale)
+            if (error != null) lastError = error
+            if (text != null && scriptScore(recognizer.language, text) >= MIN_TEXT) {
+                return Triple(text, null, note)
+            }
+            if (text != null) return Triple(text, lastError, "$note (نص قليل)")
+        }
+        return Triple(null, lastError ?: "مفيش نص", "مفيش نص")
     }
 
     private fun matchesScript(language: String, ch: Char): Boolean = when (language) {
@@ -354,8 +429,12 @@ object PageTranslator {
         for (candidate in probes) {
             val scored = ArrayList<Triple<Recognizer, MlKitText?, Int>>()
             for (recognizer in recognizers) {
-                val (text, error) = readTile(bitmap, candidate, recognizer)
+                val (text, error, note) = readTileBest(bitmap, candidate, recognizer)
                 trace(recognizer.language, candidate, text, error)
+                TranslationTrace.add(
+                    "بلوك ${candidate.top}-${candidate.top + candidate.height}: " +
+                        "$note · حبر=${"%.2f".format(inkOf(bitmap, candidate))}",
+                )
                 scored += Triple(recognizer, text, scriptScore(recognizer.language, text))
             }
             val best = scored.filter { it.second != null }.maxByOrNull { it.third }
@@ -364,6 +443,24 @@ object PageTranslator {
                 primaryRun = best
                 probeScores = scored
                 break
+            }
+        }
+        // Last resort before calling the page unreadable: the whole page in one read, the way a
+        // full-page panel of small text needs it.
+        if (probeTile == null) {
+            val whole = Tile(0, height)
+            val scored = ArrayList<Triple<Recognizer, MlKitText?, Int>>()
+            for (recognizer in recognizers) {
+                val (text, error, note) = readTileBest(bitmap, whole, recognizer)
+                trace(recognizer.language, whole, text, error)
+                TranslationTrace.add("الصفحة كلها: $note")
+                scored += Triple(recognizer, text, scriptScore(recognizer.language, text))
+            }
+            val best = scored.filter { it.second != null }.maxByOrNull { it.third }
+            if (best != null && best.third >= MIN_TEXT) {
+                probeTile = whole
+                primaryRun = best
+                probeScores = scored
             }
         }
         val probe = probeTile
