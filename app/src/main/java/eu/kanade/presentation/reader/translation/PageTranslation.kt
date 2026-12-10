@@ -796,13 +796,15 @@ object PageTranslator {
     ): Map<Int, String> {
         val out = HashMap<Int, String>()
         onStatus("بترجم الصفحة كلها...")
-        val reply = if (engine == "gemini" && !apiKey.isNullOrBlank()) {
-            GeminiTranslator.translate(apiKey, numbered, DIALECT)
+        if (engine == "gemini" && !apiKey.isNullOrBlank()) {
+            val reply = GeminiTranslator.translate(apiKey, numbered, DIALECT)
+            reply.error?.let { failures += it }
+            reply.lines?.forEach { (id, text) -> if (text.isNotBlank()) out[id] = text }
         } else {
-            OnlineTranslator.translate(numbered)
+            val reply = OnlineTranslator.translate(numbered)
+            reply.error?.let { failures += it }
+            reply.lines?.forEach { (id, text) -> if (text.isNotBlank()) out[id] = text }
         }
-        reply.error?.let { failures += it }
-        reply.lines?.forEach { (id, text) -> if (text.isNotBlank()) out[id] = text }
         for ((id, text) in numbered) {
             val got = out[id]
             if (!got.isNullOrBlank() && !latinRun.containsMatchIn(got)) continue
