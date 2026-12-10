@@ -27,9 +27,11 @@ import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.reader.translation.ChapterPassState
 import eu.kanade.presentation.reader.translation.PageTranslator
+import eu.kanade.presentation.reader.translation.TranslatedBlock
 import eu.kanade.presentation.reader.translation.TranslationEngine
 import eu.kanade.presentation.reader.translation.TranslationLook
 import eu.kanade.presentation.reader.translation.TranslationStore
+import eu.kanade.presentation.reader.translation.TranslationTextStore
 import eu.kanade.presentation.reader.translation.TranslationTrace
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -65,7 +67,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -323,6 +327,21 @@ class ReaderViewModel(
 
     private var autoTranslationKey: String? = null
     private var autoTranslationEngine: TranslationEngine = TranslationEngine.ONLINE
+
+    /**
+     * Whether he has picked an engine in the sheet. The chapter pass spends his quota, so it never
+     * runs on the online engine until he has chosen one there.
+     */
+    var translationEngineChosen: Boolean = false
+
+    /** The one-time hint that no engine has been picked yet, so it is not repeated every chapter. */
+    private var chapterPassHintShown = false
+
+    /** Bumped by every pass, so a cancelled pass cannot write over the one that replaced it. */
+    private var chapterPassId = 0
+
+    /** The redraw after a change of lettering, replaced on every change while a slider moves. */
+    private var restyleJob: Job? = null
     private var autoTranslationJob: Job? = null
     private var autoTranslationPage: ReaderPage? = null
 
@@ -1109,9 +1128,27 @@ class ReaderViewModel(
     }
 
     /**
+     * Whether the engine he picked sends the page's text off the device. The on-device engine sends
+     * nothing, so a background pass has nothing to do on it. The key engine only counts when a key
+     * is stored, because without one the page quietly falls through to the online engine.
+     */
+    private fun sendsTextOffDevice(engine: TranslationEngine, apiKey: String?): Boolean = when (engine) {
+        TranslationEngine.ONLINE -> true
+        TranslationEngine.AI_KEY -> !apiKey.isNullOrBlank()
+        TranslationEngine.DEVICE -> false
+    }
+
+    /** The chapter open right now, so a pass that outlives its chapter can stop instead of guessing. */
+    private fun currentChapterUrl(): String? = state.value.viewerChapters?.currChapter?.chapter?.url
+
+    /**
      * Translates every page of the open chapter in the background, one request per page, one page at
-     * a time. Pages appear as they land, the reader never waits on it, and a page that is already
-     * translated on disk is shown at once instead of being paid for again.
+     * a time. Pages appear as they land, the reader never waits on it, and a page whose text is
+     * already on disk is redrawn instead of being paid for again.
+     *
+     * This spends his quota, so it runs only on an engine that sends text off the device, and only
+     * after he has picked that engine in the sheet. Leaving the chapter, or the cross on the chip,
+     * cancels the coroutine and nothing further is issued.
      */
     fun maybeStartChapterPass(chapter: ReaderChapter) {
         if (!autoTranslate) return
@@ -1119,32 +1156,56 @@ class ReaderViewModel(
         if (pages.isEmpty()) return
         val url = chapter.chapter.url
         if (_chapterPass.value?.chapterUrl == url && chapterPassJob?.isActive == true) return
+        if (!translationEngineChosen) {
+            // Nothing is sent to anyone until he has picked an engine in the sheet, where the card
+            // says what that engine does with the page. Say so once, rather than look broken.
+            TranslationTrace.add("الفصل: مفيش محرك متختار، مفيش باص")
+            if (!chapterPassHintShown) {
+                chapterPassHintShown = true
+                _chapterPass.value = ChapterPassState(
+                    url,
+                    chapter.chapter.name,
+                    pages.size,
+                    0,
+                    0,
+                    running = false,
+                    note = "اختار محرك من إعدادات الترجمة",
+                )
+            }
+            return
+        }
+        if (!sendsTextOffDevice(autoTranslationEngine, autoTranslationKey)) {
+            TranslationTrace.add("الفصل: ${engineLabel(autoTranslationEngine)} مش بيبعت نص، مفيش باص")
+            return
+        }
         chapterPassJob?.cancel()
+        val passId = ++chapterPassId
         _chapterPass.value = ChapterPassState(url, chapter.chapter.name, pages.size, 0, 0, true)
         chapterPassJob = viewModelScope.launch {
-            // A pass started from the constructor must not touch a field declared further down.
-            delay(600)
-            val key = TranslationStore.settingsKey(look, autoTranslationEngine)
             var done = 0
             var failed = 0
             var streak = 0
             var note: String? = null
             val retry = ArrayList<ReaderPage>()
-            fun report() {
+
+            // A cancelled pass must never write over the state of the pass that replaced it.
+            fun publish(running: Boolean) {
+                if (chapterPassId != passId) return
                 _chapterPass.value = ChapterPassState(
                     url,
                     chapter.chapter.name,
                     pages.size,
                     done,
                     failed,
-                    running = true,
+                    running = running,
                     note = note,
                 )
             }
             suspend fun onePage(page: ReaderPage): TranslationOutcome? {
                 if (page is InsertPage) return null
                 if (translatedPages[page] != null) return null
-                val cached = TranslationStore.load(context, url, page.index, key)
+                val imageKey = TranslationStore.imageKey(look, autoTranslationEngine)
+                val cached = TranslationStore.load(context, url, page.index, imageKey)
                 if (cached != null) {
                     install(page, cached)
                     return null
@@ -1163,80 +1224,98 @@ class ReaderViewModel(
                 val now = state.value
                 val onScreen = now.viewerChapters?.currChapter?.pages?.getOrNull(now.currentPage - 1)
                 if (onScreen === page) return null
+                // A pass cancelled while this page was being waited on asks for nothing more.
+                currentCoroutineContext().ensureActive()
                 val outcome = withContext(Dispatchers.IO) {
-                    translateAndRender(page, {}, autoTranslationKey, autoTranslationEngine, batch = true)
+                    translateAndRender(
+                        page,
+                        {},
+                        autoTranslationKey,
+                        autoTranslationEngine,
+                        batch = true,
+                        chapterUrl = url,
+                    )
                 }
                 if (outcome is TranslationOutcome.Done) {
-                    TranslationStore.save(context, url, page.index, key, outcome.image)
+                    TranslationStore.save(context, url, page.index, imageKey, outcome.image)
                     install(page, outcome.image)
                 }
                 return outcome
             }
-            TranslationTrace.add("الفصل: بدأت ${pages.size} صفحة")
-            for (page in pages) {
-                if (!autoTranslate) {
-                    note = "اتوقفت"
-                    break
-                }
-                when (val outcome = onePage(page)) {
-                    null -> done++
-                    is TranslationOutcome.Failed -> {
-                        failed++
-                        retry += page
-                        if (TranslationStore.isRateLimited(outcome.error)) {
-                            streak++
-                            note = "المزود بيرفض، بهدي شوية"
-                            report()
-                            delay(if (streak == 1) 5000L else 15000L)
-                            if (streak >= 3) {
-                                note = "وقفنا: المزود رفض $streak مرات"
-                                break
+            try {
+                // A pass started from the constructor must not touch a field declared further down.
+                delay(600)
+                TranslationTrace.add("الفصل: بدأت ${pages.size} صفحة")
+                for (page in pages) {
+                    // He turned the switch off, left the chapter, or stopped the pass: nothing more.
+                    if (!autoTranslate || currentChapterUrl() != url) {
+                        note = "اتوقفت"
+                        break
+                    }
+                    ensureActive()
+                    when (val outcome = onePage(page)) {
+                        null -> done++
+                        is TranslationOutcome.Failed -> {
+                            failed++
+                            retry += page
+                            if (TranslationStore.isRateLimited(outcome.error)) {
+                                streak++
+                                note = "المزود بيرفض، بهدي شوية"
+                                publish(true)
+                                delay(if (streak == 1) 5000L else 15000L)
+                                if (streak >= 3) {
+                                    note = "وقفنا: المزود رفض $streak مرات"
+                                    break
+                                }
+                            } else {
+                                streak = 0
                             }
-                        } else {
-                            streak = 0
                         }
+                        else -> done++
                     }
-                    else -> done++
-                }
-                report()
-                delay(CHAPTER_PAGE_GAP_MS)
-            }
-            if (retry.isNotEmpty() && autoTranslate && note == null) {
-                note = "بحاول في اللي فشل"
-                report()
-                for (page in retry) {
-                    if (!autoTranslate) break
-                    when (onePage(page)) {
-                        null, is TranslationOutcome.Done -> {
-                            failed = (failed - 1).coerceAtLeast(0)
-                            done++
-                        }
-                        else -> Unit
-                    }
-                    report()
+                    publish(true)
                     delay(CHAPTER_PAGE_GAP_MS)
                 }
+                if (retry.isNotEmpty() && autoTranslate && note == null && currentChapterUrl() == url) {
+                    note = "بحاول في اللي فشل"
+                    publish(true)
+                    for (page in retry) {
+                        if (!autoTranslate || currentChapterUrl() != url) break
+                        ensureActive()
+                        when (onePage(page)) {
+                            null, is TranslationOutcome.Done -> {
+                                failed = (failed - 1).coerceAtLeast(0)
+                                done++
+                            }
+                            else -> Unit
+                        }
+                        publish(true)
+                        delay(CHAPTER_PAGE_GAP_MS)
+                    }
+                }
+            } catch (e: CancellationException) {
+                note = note ?: "اتوقفت"
+                throw e
+            } finally {
+                publish(false)
+                TranslationTrace.add("الفصل خلص: $done/${pages.size} · فشل $failed")
             }
-            _chapterPass.value = ChapterPassState(
-                url,
-                chapter.chapter.name,
-                pages.size,
-                done,
-                failed,
-                running = false,
-                note = note,
-            )
-            TranslationTrace.add("الفصل خلص: $done/${pages.size} · فشل $failed")
         }
     }
 
-    /** Stops the background pass where it is; the pages already done stay. */
+    /**
+     * Stops the background pass where it is: the coroutine is cancelled, so no further page is asked
+     * for, and the pages already done stay.
+     */
     fun stopChapterPass() {
-        chapterPassJob?.cancel()
+        val job = chapterPassJob
         chapterPassJob = null
-        val now = _chapterPass.value ?: return
-        _chapterPass.value = now.copy(running = false, note = "اتوقفت")
+        job?.cancel()
         TranslationTrace.add("الفصل: وقفناه")
+        val now = _chapterPass.value ?: return
+        if (now.running) {
+            _chapterPass.value = now.copy(running = false, note = now.note ?: "اتوقفت")
+        }
     }
 
     /** Puts a finished page in place, and on screen at once when it is the page he is reading. */
@@ -1260,6 +1339,53 @@ class ReaderViewModel(
         autoTranslationKey = apiKey
         autoTranslationEngine = engine
         TranslationTrace.add("افتراضي: ${engineLabel(engine)} · مفتاح=${!apiKey.isNullOrBlank()}")
+    }
+
+    /**
+     * He picked an engine in the sheet, where the card says what that engine does with the page. From
+     * here the background pass may run on it, so a chapter he is already in gets one now instead of
+     * waiting for the next chapter.
+     */
+    fun onEngineChosen(apiKey: String?, engine: TranslationEngine) {
+        translationEngineChosen = true
+        setTranslationDefaults(apiKey, engine)
+        translatedPages.clear()
+        val chapter = state.value.viewerChapters?.currChapter ?: return
+        maybeStartChapterPass(chapter)
+    }
+
+    /**
+     * The lettering changed. Nothing about the text changed, so the pages drawn in this session are
+     * dropped and the page on screen is redrawn from the text on disk: a change of font, colour, size
+     * or fill costs no request.
+     */
+    fun onLookChanged(look: TranslationLook) {
+        val previous = this.look
+        this.look = look
+        val redraw = previous.font != look.font ||
+            previous.colour != look.colour ||
+            previous.sizePercent != look.sizePercent ||
+            previous.letterCase != look.letterCase ||
+            previous.fill != look.fill ||
+            previous.careful != look.careful
+        if (!redraw || translatedPages.isEmpty()) return
+        translatedPages.clear()
+        if (!_translationShown.value) return
+        // A slider sends one change per pixel: only the last one is drawn.
+        restyleJob?.cancel()
+        restyleJob = viewModelScope.launch {
+            delay(250)
+            val current = state.value
+            val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
+                ?: return@launch
+            val outcome = withContext(Dispatchers.IO) {
+                translateAndRender(page, {}, autoTranslationKey, autoTranslationEngine)
+            }
+            if (outcome is TranslationOutcome.Done) {
+                translatedPages[page] = TranslatedPage(outcome.image)
+                applyTranslation(page, outcome.image)
+            }
+        }
     }
 
     /**
@@ -1461,15 +1587,30 @@ class ReaderViewModel(
         reloadPage(page)
     }
 
+    /**
+     * Reads the page, translates it and draws the Arabic over it. The two caches are separate: the
+     * drawing is keyed by the lettering, the text by the engine, the dial and the source language.
+     * A page whose drawing is on disk is used as it is; a page whose text is on disk but whose look
+     * changed is redrawn from that text, so a change of font or colour costs no request.
+     */
     private suspend fun translateAndRender(
         page: ReaderPage,
         onStatus: (String) -> Unit,
         apiKey: String?,
         engine: TranslationEngine,
         batch: Boolean = false,
+        chapterUrl: String? = null,
     ): TranslationOutcome {
         if (page.status != Page.State.Ready) {
             return TranslationOutcome.Failed("الصفحة مش جاهزة: ${page.status}", retryable = true)
+        }
+        val url = chapterUrl ?: currentChapterUrl()
+        val imageKey = TranslationStore.imageKey(look, engine)
+        if (url != null) {
+            TranslationStore.load(context, url, page.index, imageKey)?.let { saved ->
+                TranslationTrace.add("رسم محفوظ: صفحة ${page.index + 1}")
+                return TranslationOutcome.Done(saved, null)
+            }
         }
         val stream = page.stream
             ?: return TranslationOutcome.Failed("مفيش ملف للصفحة دي", retryable = false)
@@ -1484,24 +1625,42 @@ class ReaderViewModel(
         // This bitmap is ours: decoded from the page stream just above, never one of the image
         // loader's. Release it here so a translation pass does not leave a full page bitmap behind.
         return try {
-            val result = runCatching {
-                PageTranslator.translate(bitmap, onStatus, apiKey, engine, look, batch = batch)
+            val textKey = TranslationTextStore.textKey(look, engine)
+            val savedText = if (url != null) {
+                TranslationTextStore.load(context, url, page.index, textKey)
+            } else {
+                null
             }
-                .getOrElse { e ->
-                    return TranslationOutcome.Failed(
-                        "خطأ: ${e.javaClass.simpleName}: ${e.message}",
-                        retryable = true,
-                    )
+            val blocks: List<TranslatedBlock>
+            var note: String? = null
+            if (savedText != null) {
+                // The look changed, or the drawing was cleared: redraw what he already paid for.
+                TranslationTrace.add("نص محفوظ: صفحة ${page.index + 1}")
+                blocks = savedText
+            } else {
+                val result = runCatching {
+                    PageTranslator.translate(bitmap, onStatus, apiKey, engine, look, batch = batch)
                 }
-            if (result.blocks.isEmpty()) {
-                return TranslationOutcome.Failed(result.error ?: "مفيش كلام في الصفحة دي", result.retryable)
+                    .getOrElse { e ->
+                        return TranslationOutcome.Failed(
+                            "خطأ: ${e.javaClass.simpleName}: ${e.message}",
+                            retryable = true,
+                        )
+                    }
+                if (result.blocks.isEmpty()) {
+                    return TranslationOutcome.Failed(result.error ?: "مفيش كلام في الصفحة دي", result.retryable)
+                }
+                blocks = result.blocks
+                note = result.note
+                if (url != null) TranslationTextStore.save(context, url, page.index, textKey, blocks)
             }
-            val image = PageTranslator.renderOverlay(bitmap, result.blocks, look = look)
+            val image = PageTranslator.renderOverlay(bitmap, blocks, look = look)
                 ?: return TranslationOutcome.Failed(
                     "تعذّر تجهيز صورة الترجمة",
                     retryable = true,
                 )
-            TranslationOutcome.Done(image, result.note)
+            if (url != null) TranslationStore.save(context, url, page.index, imageKey, image)
+            TranslationOutcome.Done(image, note)
         } finally {
             bitmap.recycle()
         }

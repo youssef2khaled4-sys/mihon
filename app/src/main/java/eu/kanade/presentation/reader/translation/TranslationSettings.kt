@@ -26,6 +26,14 @@ object TranslationSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PREF_ENGINE, null),
     )
 
+    /**
+     * Whether he has picked an engine in the sheet, which is the only place that writes it and the
+     * only place the card saying what the engine does with the page is on screen. A chapter pass
+     * spends requests, so it never runs on an engine nobody picked.
+     */
+    fun hasChosenEngine(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains(PREF_ENGINE)
+
     /** Whether the pages he moves to are translated too while translation is on. On by default. */
     fun autoNext(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_AUTO_NEXT, true)

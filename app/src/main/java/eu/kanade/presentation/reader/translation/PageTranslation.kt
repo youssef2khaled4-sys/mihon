@@ -40,10 +40,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
@@ -806,6 +808,9 @@ object PageTranslator {
             reply.lines?.forEach { (id, text) -> if (text.isNotBlank()) out[id] = text }
         }
         for ((id, text) in numbered) {
+            // A cancelled pass asks for nothing more: the page it was working on is dropped, and the
+            // request already on the wire is the last one he pays for.
+            coroutineContext.ensureActive()
             val got = out[id]
             if (!got.isNullOrBlank() && !latinRun.containsMatchIn(got)) continue
             val window = numbered.filter { it.first == id || it.first == id - 1 || it.first == id + 1 }
@@ -842,6 +847,7 @@ object PageTranslator {
             return numbered.subList(from, to + 1)
         }
         for ((position, line) in numbered.withIndex()) {
+            coroutineContext.ensureActive()
             onStatus("بترجم الفقاعات... ${position + 1}/${numbered.size}")
             val id = line.first
             val window = windowAt(position)
@@ -884,6 +890,7 @@ object PageTranslator {
         }
         if (careful && engine == "gemini" && !apiKey.isNullOrBlank()) {
             for ((position, line) in numbered.withIndex()) {
+                coroutineContext.ensureActive()
                 val first = out[line.first] ?: continue
                 onStatus("مراجعة تانية... ${position + 1}/${numbered.size}")
                 val again = GeminiTranslator.translate(

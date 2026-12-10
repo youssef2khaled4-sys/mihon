@@ -248,6 +248,9 @@ class ReaderActivity : BaseActivity() {
         GeminiTranslator.model = TranslationSettings.geminiModel(this)
         viewModel.autoTranslate = translationAutoNext
         viewModel.look = TranslationSettings.look(this)
+        // The chapter pass spends requests, so it stays off until he has picked an engine in the
+        // sheet, where the card says what that engine sends.
+        viewModel.translationEngineChosen = TranslationSettings.hasChosenEngine(this)
         viewModel.setTranslationDefaults(TranslationKeyStore.loadKey(this), translationEngine)
 
         setComposeContent {
@@ -416,7 +419,7 @@ class ReaderActivity : BaseActivity() {
                         look = viewModel.look,
                         onLookChange = {
                             TranslationSettings.setLook(this@ReaderActivity, it)
-                            viewModel.look = it
+                            viewModel.onLookChanged(it)
                         },
                         onAutoNextChange = {
                             TranslationSettings.setAutoNext(this@ReaderActivity, it)
@@ -426,14 +429,17 @@ class ReaderActivity : BaseActivity() {
                         onEngineChange = {
                             TranslationSettings.setEngine(this@ReaderActivity, it)
                             translationEngine = it
+                            viewModel.onEngineChosen(TranslationKeyStore.loadKey(this@ReaderActivity), it)
                         },
                         onSave = {
                             TranslationKeyStore.saveKey(this@ReaderActivity, it)
                             translationHasKey = true
+                            viewModel.setTranslationDefaults(it, translationEngine)
                         },
                         onRemove = {
                             TranslationKeyStore.clearKey(this@ReaderActivity)
                             translationHasKey = false
+                            viewModel.setTranslationDefaults(null, translationEngine)
                         },
                         onTest = { key ->
                             val error = GeminiTranslator.testKey(key)
@@ -622,6 +628,8 @@ class ReaderActivity : BaseActivity() {
      * Called when the activity is destroyed. Cleans up the viewer and any view.
      */
     override fun onDestroy() {
+        // Leaving the reader ends the chapter pass: nothing further is asked for after this.
+        viewModel.stopChapterPass()
         super.onDestroy()
         viewer?.destroy()
         menuToggleToast?.cancel()
