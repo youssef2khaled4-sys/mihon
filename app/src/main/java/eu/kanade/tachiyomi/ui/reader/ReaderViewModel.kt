@@ -30,6 +30,7 @@ import eu.kanade.presentation.reader.translation.PageTranslator
 import eu.kanade.presentation.reader.translation.TranslatedBlock
 import eu.kanade.presentation.reader.translation.TranslationEngine
 import eu.kanade.presentation.reader.translation.TranslationLook
+import eu.kanade.presentation.reader.translation.TranslationSettings
 import eu.kanade.presentation.reader.translation.TranslationStore
 import eu.kanade.presentation.reader.translation.TranslationTextStore
 import eu.kanade.presentation.reader.translation.TranslationTrace
