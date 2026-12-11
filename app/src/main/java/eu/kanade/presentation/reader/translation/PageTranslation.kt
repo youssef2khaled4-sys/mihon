@@ -60,6 +60,8 @@ data class TranslatedBlock(
     val top: Float,
     val right: Float,
     val bottom: Float,
+    /** What the recogniser read for this bubble, before translation: shown in the correction sheet. */
+    val source: String = "",
 )
 
 /**
@@ -105,6 +107,16 @@ object PageTranslator {
 
     /** Below this many recognised characters the page is treated as having no text. */
     private const val MIN_TEXT = 8
+
+    /**
+     * How much text counts as "this page has text". A Chinese, Japanese or Korean glyph carries a
+     * whole syllable or word, so three of them is already a line; asking for eight left a page of
+     * short CJK balloons looking empty and the page came back untranslated.
+     */
+    private fun minText(language: String): Int = when (language) {
+        TranslateLanguage.CHINESE, TranslateLanguage.JAPANESE, TranslateLanguage.KOREAN -> 3
+        else -> MIN_TEXT
+    }
 
     /** One OCR input. A whole 800x10000 webtoon strip is downscaled to mush by the recogniser. */
     private const val TILE_HEIGHT = 1200
@@ -155,6 +167,8 @@ object PageTranslator {
         val error: String? = null,
         val retryable: Boolean = false,
         val note: String? = null,
+        /** The names this page protected: their Arabic forms are fetched after the page is drawn. */
+        val names: List<String> = emptyList(),
     )
 
     /** A piece of recognised text with the language of the recogniser that found it. */
@@ -205,6 +219,7 @@ object PageTranslator {
         val lines: Int,
         val fits: Boolean,
         val words: List<WordBox> = emptyList(),
+        val source: String = "",
     )
 
     /**
@@ -372,7 +387,7 @@ object PageTranslator {
         for ((invert, scale, note) in attempts) {
             val (text, error) = readTile(bitmap, tile, recognizer, invert = invert, scale = scale)
             if (error != null) lastError = error
-            if (text != null && scriptScore(recognizer.language, text) >= MIN_TEXT) {
+            if (text != null && scriptScore(recognizer.language, text) >= minText(recognizer.language)) {
                 return Triple(text, null, note)
             }
             if (text != null) return Triple(text, lastError, "$note (نص قليل)")
@@ -455,7 +470,7 @@ object PageTranslator {
                 scored += Triple(recognizer, text, scriptScore(recognizer.language, text))
             }
             val best = scored.filter { it.second != null }.maxByOrNull { it.third }
-            if (best != null && best.third >= MIN_TEXT) {
+            if (best != null && best.third >= minText(best.first.language)) {
                 probeTile = candidate
                 primaryRun = best
                 probeScores = scored
@@ -474,7 +489,7 @@ object PageTranslator {
                 scored += Triple(recognizer, text, scriptScore(recognizer.language, text))
             }
             val best = scored.filter { it.second != null }.maxByOrNull { it.third }
-            if (best != null && best.third >= MIN_TEXT) {
+            if (best != null && best.third >= minText(best.first.language)) {
                 probeTile = whole
                 primaryRun = best
                 probeScores = scored
@@ -497,7 +512,7 @@ object PageTranslator {
         }
         // The best other script is read too, so Chinese credits on an English page still translate.
         val secondary = probeScores
-            .filter { it.first.language != primary.first.language && it.third >= MIN_TEXT }
+            .filter { it.first.language != primary.first.language && it.third >= minText(it.first.language) }
             .maxByOrNull { it.third }
             ?.first
 
@@ -640,6 +655,7 @@ object PageTranslator {
                 top = unit.box.top / height.toFloat(),
                 right = unit.box.right / width.toFloat(),
                 bottom = unit.box.bottom / height.toFloat(),
+                source = names.show(unit.text),
             )
         }
         val error = if (out.isEmpty()) {
@@ -653,6 +669,7 @@ object PageTranslator {
                 error = error,
                 retryable = out.isEmpty(),
                 note = if (out.isEmpty()) null else skippedNote(unplaceable, failures),
+                names = names.names,
             ),
             pageWidth = width,
             pageHeight = height,
@@ -1093,7 +1110,7 @@ object PageTranslator {
                 (b.bottom * height).coerceIn(0f, height),
             )
             if (rect.width() < 4f || rect.height() < 4f) continue
-            val done = drawBlock(canvas, page, rect, b.text, look)
+            val done = drawBlock(canvas, page, rect, b.text, look, b.source)
             if (done != null) painted?.add(done)
         }
         val bytes = ByteArrayOutputStream()
@@ -1112,6 +1129,7 @@ object PageTranslator {
         rect: RectF,
         rawText: String,
         look: TranslationLook,
+        source: String = "",
     ): PaintedBlock? {
         val text = letterCase(rawText, look.letterCase)
         if (rect.width() < 6f || rect.height() < 6f) return null
@@ -1221,6 +1239,7 @@ object PageTranslator {
             lines = layout.lineCount,
             fits = fits,
             words = wordBoxes(layout, text, painted, inset),
+            source = source,
         )
     }
 

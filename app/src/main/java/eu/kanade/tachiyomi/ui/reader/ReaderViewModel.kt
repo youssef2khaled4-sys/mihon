@@ -26,6 +26,7 @@ import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.track.interactor.TrackChapter
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.reader.translation.ChapterPassState
+import eu.kanade.presentation.reader.translation.NameTransliteration
 import eu.kanade.presentation.reader.translation.PageTranslator
 import eu.kanade.presentation.reader.translation.TranslatedBlock
 import eu.kanade.presentation.reader.translation.TranslationEngine
@@ -1655,7 +1656,7 @@ class ReaderViewModel(
     var correctingWords = false
 
     /** A word he tapped inside a translated balloon, waiting for what it should say. */
-    data class CorrectionTarget(val balloon: String, val word: String)
+    data class CorrectionTarget(val balloon: String, val word: String, val source: String = "")
 
     private val _correction = MutableStateFlow<CorrectionTarget?>(null)
 
@@ -1667,7 +1668,7 @@ class ReaderViewModel(
         if (!correctingWords) return false
         val hit = translatedWordAt(pageIndex, x, y) ?: return false
         if (hit.second.isBlank()) return false
-        _correction.value = CorrectionTarget(hit.first, hit.second)
+        _correction.value = CorrectionTarget(hit.first, hit.second, hit.third)
         return true
     }
 
@@ -1705,7 +1706,7 @@ class ReaderViewModel(
     private val paintedPages = LinkedHashMap<Int, List<PageTranslator.PaintedBlock>>()
 
     // The balloon and the word under a tap, in page-bitmap coordinates.
-    fun translatedWordAt(pageIndex: Int, x: Float, y: Float): Pair<String, String>? {
+    fun translatedWordAt(pageIndex: Int, x: Float, y: Float): Triple<String, String, String>? {
         val painted = paintedPages[pageIndex] ?: return null
         for (block in painted) {
             if (x < block.left || x > block.right || y < block.top || y > block.bottom) continue
@@ -1715,8 +1716,8 @@ class ReaderViewModel(
                     val dy = max(0f, max(word.top - y, y - word.bottom))
                     dx * dx + dy * dy
                 }
-                ?: return block.text to ""
-            return block.text to word.text
+                ?: return Triple(block.text, "", block.source)
+            return Triple(block.text, word.text, block.source)
         }
         return null
     }
@@ -1749,6 +1750,7 @@ class ReaderViewModel(
                 return TranslationOutcome.Done(saved, null)
             }
         }
+        var pageNames: List<String> = emptyList()
         val stream = page.stream
             ?: return TranslationOutcome.Failed("مفيش ملف للصفحة دي", retryable = false)
         val decoded = runCatching { stream()?.use { BitmapFactory.decodeStream(it) } }
@@ -1776,11 +1778,13 @@ class ReaderViewModel(
                 // A correction he made after this page was cached still reaches it.
                 TranslationSettings.migrateCache(context)
                 WordCorrections.init(context)
+                NameTransliteration.init(context)
                 blocks = savedText.map { it.copy(text = WordCorrections.apply(it.text)) }
             } else {
                 warnIfOnline(engine, apiKey)
                 TranslationSettings.migrateCache(context)
                 WordCorrections.init(context)
+                NameTransliteration.init(context)
                 val result = runCatching {
                     PageTranslator.translate(bitmap, onStatus, apiKey, engine, look, batch = batch)
                 }
@@ -1794,6 +1798,7 @@ class ReaderViewModel(
                     return TranslationOutcome.Failed(result.error ?: "مفيش كلام في الصفحة دي", result.retryable)
                 }
                 blocks = result.blocks
+                pageNames = result.names
                 note = result.note
                 if (url != null) TranslationTextStore.save(context, url, page.index, textKey, blocks)
             }
@@ -1804,6 +1809,10 @@ class ReaderViewModel(
                     retryable = true,
                 )
             rememberPainted(page.index, paintedBlocks)
+            // The names' Arabic forms are asked for after the page is drawn, never before it.
+            if (pageNames.isNotEmpty()) {
+                viewModelScope.launch { NameTransliteration.fetch(context, pageNames) }
+            }
             if (url != null) TranslationStore.save(context, url, page.index, imageKey, image)
             TranslationOutcome.Done(image, note)
         } finally {

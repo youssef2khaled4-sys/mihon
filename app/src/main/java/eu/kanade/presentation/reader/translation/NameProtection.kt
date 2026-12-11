@@ -52,9 +52,16 @@ object NameProtection {
             return out
         }
 
+        /**
+         * Puts the names back. A name whose Arabic form is already known comes back in Arabic; one
+         * still unknown stays as the source wrote it until the names request answers, so a page is
+         * never held up waiting for it.
+         */
         fun show(text: String): String {
             var out = text
-            for ((name, placeholder) in hidden) out = out.replace(placeholder, name)
+            for ((name, placeholder) in hidden) {
+                out = out.replace(placeholder, NameTransliteration.arabic(name) ?: name)
+            }
             return out
         }
     }

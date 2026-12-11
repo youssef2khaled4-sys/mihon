@@ -27,6 +27,7 @@ import androidx.compose.ui.window.DialogProperties
 fun WordCorrectionDialog(
     balloon: String,
     word: String,
+    source: String = "",
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -41,6 +42,13 @@ fun WordCorrectionDialog(
                     text = balloon,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (source.isNotBlank()) {
+                    Text(
+                        text = "اللي قُرئ: $source",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
                 Text(
                     text = "الكلمة: $word",
                     style = MaterialTheme.typography.labelLarge,

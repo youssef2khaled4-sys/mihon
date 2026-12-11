@@ -433,6 +433,7 @@ class ReaderActivity : BaseActivity() {
                     WordCorrectionDialog(
                         balloon = target.balloon,
                         word = target.word,
+                        source = target.source,
                         onConfirm = {
                             viewModel.applyCorrection(it)
                             correctingWords = false
