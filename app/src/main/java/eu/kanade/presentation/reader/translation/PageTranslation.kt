@@ -620,7 +620,7 @@ object PageTranslator {
             if (guarded.changed) guardChanged++
             if (guarded.flagged) guardFlagged += index
             out += TranslatedBlock(
-                text = names.show(guarded.text),
+                text = WordCorrections.apply(names.show(guarded.text)),
                 left = unit.box.left / width.toFloat(),
                 top = unit.box.top / height.toFloat(),
                 right = unit.box.right / width.toFloat(),

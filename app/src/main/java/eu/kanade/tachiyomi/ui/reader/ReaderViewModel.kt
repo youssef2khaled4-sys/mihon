@@ -33,6 +33,7 @@ import eu.kanade.presentation.reader.translation.TranslationLook
 import eu.kanade.presentation.reader.translation.TranslationStore
 import eu.kanade.presentation.reader.translation.TranslationTextStore
 import eu.kanade.presentation.reader.translation.TranslationTrace
+import eu.kanade.presentation.reader.translation.WordCorrections
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
@@ -1690,9 +1691,12 @@ class ReaderViewModel(
             if (savedText != null) {
                 // The look changed, or the drawing was cleared: redraw what he already paid for.
                 TranslationTrace.add("نص محفوظ: صفحة ${page.index + 1}")
-                blocks = savedText
+                // A correction he made after this page was cached still reaches it.
+                WordCorrections.init(context)
+                blocks = savedText.map { it.copy(text = WordCorrections.apply(it.text)) }
             } else {
                 warnIfOnline(engine, apiKey)
+                WordCorrections.init(context)
                 val result = runCatching {
                     PageTranslator.translate(bitmap, onStatus, apiKey, engine, look, batch = batch)
                 }
