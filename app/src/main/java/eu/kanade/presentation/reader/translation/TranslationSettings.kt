@@ -16,7 +16,7 @@ enum class TranslationEngine(val label: String) {
 
 /** Which engine the reader uses. Not a secret, so it lives in plain preferences. */
 object TranslationSettings {
-    private const val CACHE_VERSION = 4
+    private const val CACHE_VERSION = 5
 
     private const val PREFS = "translation_engine"
     private const val PREF_ENGINE = "engine"

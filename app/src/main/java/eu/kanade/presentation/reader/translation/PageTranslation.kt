@@ -518,14 +518,30 @@ object PageTranslator {
 
         val raw = ArrayList<RawBlock>()
         val unplaceable = ArrayList<String>()
+        // Every strip is read by the script it is actually written in, not by the page's script: a
+        // Chinese balloon on an English page, or the other way round, is read by the recogniser that
+        // can read it. The extra passes only run on a strip whose own read came back nearly empty
+        // while the strip has ink, so an all-Latin or all-CJK page costs what it always did.
         for ((index, tile) in tiles.withIndex()) {
             onStatus("بقرا الصفحة... ${index + 1}/${tiles.size}")
-            if (tile === probe) {
-                collect(primary.first.language, primary.second!!, raw, unplaceable, probe.top)
+            val read = if (tile === probe) {
+                primary.second!!
             } else {
                 val (text, error) = readTile(bitmap, tile, primary.first)
                 trace(primary.first.language, tile, text, error)
-                if (text != null) collect(primary.first.language, text, raw, unplaceable, tile.top)
+                text
+            }
+            if (read != null) collect(primary.first.language, read, raw, unplaceable, tile.top)
+            val scored = if (read == null) 0 else scriptScore(primary.first.language, read)
+            if (scored >= minText(primary.first.language)) continue
+            if (inkOf(bitmap, tile) < 0.02f) continue
+            for (other in recognizers) {
+                if (other.language == primary.first.language) continue
+                val (text, error) = readTile(bitmap, tile, other)
+                trace(other.language, tile, text, error)
+                if (text == null) continue
+                if (scriptScore(other.language, text) < minText(other.language)) continue
+                collect(other.language, text, raw, unplaceable, tile.top, requireScript = true)
             }
         }
         if (secondary != null) {
