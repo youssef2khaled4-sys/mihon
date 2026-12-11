@@ -656,7 +656,7 @@ object PageTranslator {
         requireScript: Boolean = false,
     ) {
         for (block in text.textBlocks) {
-            val line = block.lines.joinToString(" ") { it.text }.trim()
+            val line = blockLines(block)
             val box = boxOf(block)?.also { it.offset(0, offsetY) }
             if (box == null) {
                 if (line.isNotEmpty()) unplaceable += line
@@ -664,10 +664,42 @@ object PageTranslator {
             }
             if (line.isEmpty()) continue
             // Tiles overlap and a second recogniser adds what the first missed: never paint twice.
-            if (into.any { overlaps(it.box, box) }) continue
+            // Only a read that is almost the same block, with the same words, is a duplicate. A
+            // short block that merely sits on top of a neighbour (a lone "8", a one-word balloon)
+            // is its own text and is kept, because dropping it leaves English on the page.
+            if (into.any { covered(it.box, box) && it.text.contains(line) }) continue
             if (requireScript && !isPlausible(language, line)) continue
             into += RawBlock(language, line, box)
         }
+    }
+
+    /**
+     * A block's words, one line of text: ML Kit sometimes hands the full stop back as a line of its
+     * own, and joining it with a space turns "…in rank." into "…in rank ." — a sentence that looks
+     * cut off. Bare punctuation is appended with no space; everything else gets one.
+     */
+    private fun blockLines(block: MlKitText.TextBlock): String = buildString {
+        for (line in block.lines) {
+            val piece = line.text.trim()
+            if (piece.isEmpty()) continue
+            val punctuationOnly = piece.none { it.isLetterOrDigit() }
+            if (isEmpty() || punctuationOnly) append(piece) else append(' ').append(piece)
+        }
+    }.trim()
+
+    /**
+     * True when [inner] sits almost entirely inside [outer]: the same block read twice by two
+     * passes over overlapping tiles, not a neighbour that happens to touch it.
+     */
+    private fun covered(outer: Rect, inner: Rect): Boolean {
+        val left = max(outer.left, inner.left)
+        val top = max(outer.top, inner.top)
+        val right = min(outer.right, inner.right)
+        val bottom = min(outer.bottom, inner.bottom)
+        if (right <= left || bottom <= top) return false
+        val inside = (right - left).toDouble() * (bottom - top)
+        val own = inner.width().toDouble() * inner.height()
+        return own <= 0.0 || inside >= 0.8 * own
     }
 
     /**
@@ -701,7 +733,9 @@ object PageTranslator {
     private fun mergeBubbles(blocks: List<RawBlock>): List<RawBlock> {
         val out = ArrayList<RawBlock>()
         for (block in blocks.sortedWith(compareBy({ it.box.top }, { it.box.left }))) {
-            val host = out.lastOrNull { it.language == block.language && sameBubble(it.box, block.box) }
+            val host = out.lastOrNull {
+                it.language == block.language && sameBubble(it.box, block.box) && compact(it.box, block.box)
+            }
             if (host == null) {
                 out += RawBlock(block.language, block.text, Rect(block.box), ArrayList(block.members))
             } else {
@@ -711,6 +745,19 @@ object PageTranslator {
             }
         }
         return out
+    }
+
+    /**
+     * Two pieces of one bubble stay one shape. A union much bigger than the pieces themselves is
+     * two balloons that happen to sit close: merging those painted one box across both, which is
+     * why the fill could stick out past the outline and over the art.
+     */
+    private fun compact(a: Rect, b: Rect): Boolean {
+        val union = Rect(a)
+        union.union(b)
+        val pieces = a.width().toDouble() * a.height() + b.width().toDouble() * b.height()
+        val whole = union.width().toDouble() * union.height()
+        return pieces <= 0.0 || whole <= pieces * 1.15
     }
 
     private fun sameBubble(a: Rect, b: Rect): Boolean {
@@ -989,15 +1036,6 @@ object PageTranslator {
         return null
     }
 
-    /** Whether [b] sits mostly on top of [a], in which case the same bubble was read twice. */
-    private fun overlaps(a: Rect, b: Rect): Boolean {
-        val w = min(a.right, b.right) - max(a.left, b.left)
-        val h = min(a.bottom, b.bottom) - max(a.top, b.top)
-        if (w <= 0 || h <= 0) return false
-        val area = (b.width().coerceAtLeast(1) * b.height().coerceAtLeast(1)).toFloat()
-        return (w * h) / area > 0.4f
-    }
-
     /** Names what was left alone, so nothing disappears without a word. */
     private fun skippedNote(unplaceable: List<String>, failures: List<String>): String? {
         val parts = ArrayList<String>()
@@ -1117,6 +1155,19 @@ object PageTranslator {
             layout = layoutOf(text, paint, size, maxWidth)
         }
         val fits = fitsAt(layout)
+        // A text that still does not fit at the floor size grows the painted area instead of being
+        // cut. A line of Arabic silently disappearing is worse than a box that reaches a little
+        // further up or down inside the bubble.
+        val painted = if (fits) {
+            box
+        } else {
+            val needed = layout.height + 2 * inset
+            val centre = box.centerY()
+            RectF(box).also {
+                it.top = (centre - needed / 2f).coerceAtLeast(0f)
+                it.bottom = (centre + needed / 2f).coerceAtMost(page.height.toFloat())
+            }
+        }
 
         // Nothing behind the Arabic by default: the artwork stays exactly as it is, because a box in
         // the bubble's own colour still covered the panel and the drawing around the text. The text
@@ -1125,7 +1176,7 @@ object PageTranslator {
         if (look.fill == LetteringFill.PAPER) {
             val radius = maxOf(4f, inset * 1.4f)
             canvas.drawRoundRect(
-                box,
+                painted,
                 radius,
                 radius,
                 Paint().apply {
@@ -1135,17 +1186,17 @@ object PageTranslator {
             )
         }
         canvas.save()
-        // Last resort only: with the text measured against the box, nothing should reach this.
-        canvas.clipRect(box)
-        canvas.translate(box.left + inset, box.centerY() - layout.height / 2f)
+        // The painted area holds the whole text, so this clips stray glyph overhang only.
+        canvas.clipRect(painted)
+        canvas.translate(painted.left + inset, painted.centerY() - layout.height / 2f)
         layout.draw(canvas)
         canvas.restore()
         return PaintedBlock(
             text = text,
-            left = box.left,
-            top = box.top,
-            right = box.right,
-            bottom = box.bottom,
+            left = painted.left,
+            top = painted.top,
+            right = painted.right,
+            bottom = painted.bottom,
             fontSize = size,
             lines = layout.lineCount,
             fits = fits,
