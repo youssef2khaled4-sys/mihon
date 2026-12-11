@@ -43,7 +43,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +89,7 @@ import eu.kanade.presentation.reader.ReaderPageActionsDialog
 import eu.kanade.presentation.reader.ReaderPageIndicator
 import eu.kanade.presentation.reader.ReaderTranslatePill
 import eu.kanade.presentation.reader.ReadingModeSelectDialog
+import eu.kanade.presentation.reader.WordCorrectionDialog
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
@@ -184,6 +184,9 @@ class ReaderActivity : BaseActivity() {
     private var translationStatus by mutableStateOf<String?>(null)
     private var translationRetryable by mutableStateOf(false)
     private var showTranslationSettings by mutableStateOf(false)
+
+    /** Whether the next tap on a translated balloon picks a word to correct. */
+    private var correctingWords by mutableStateOf(false)
     private var translationHasKey by mutableStateOf(false)
 
     /** The long press panel: what the reader thinks is true about translation right now. */
@@ -356,6 +359,12 @@ class ReaderActivity : BaseActivity() {
                     ReaderTranslatePill(
                         translated = translationShown,
                         autoTurn = viewModel.look.autoPageTurn,
+                        correcting = correctingWords,
+                        onCorrectToggle = {
+                            correctingWords = !correctingWords
+                            viewModel.correctingWords = correctingWords
+                            if (!correctingWords) viewModel.cancelCorrection()
+                        },
                         onTranslate = {
                             if (translationShown) viewModel.showOriginal() else translateWithKey()
                         },
@@ -415,6 +424,24 @@ class ReaderActivity : BaseActivity() {
                             .fillMaxSize()
                             .background(Color.Black.copy(alpha = 0.82f))
                             .padding(12.dp),
+                    )
+                }
+
+                val correction by viewModel.correction.collectAsState()
+                correction?.let { target ->
+                    WordCorrectionDialog(
+                        balloon = target.balloon,
+                        word = target.word,
+                        onConfirm = {
+                            viewModel.applyCorrection(it)
+                            correctingWords = false
+                            viewModel.correctingWords = false
+                        },
+                        onDismiss = {
+                            viewModel.cancelCorrection()
+                            correctingWords = false
+                            viewModel.correctingWords = false
+                        },
                     )
                 }
 

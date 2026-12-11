@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.ui.reader.viewer
 
 import android.content.Context
 import android.graphics.ColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.RectF
@@ -97,6 +98,35 @@ open class ReaderPageImageView @JvmOverloads constructor(
     var onViewClicked: (() -> Unit)? = null
 
     /**
+     * A tap on the page while he is correcting a word, in the image's own pixel coordinates. Set
+     * only while the correction mode is on, so an ordinary tap still turns the page.
+     */
+    var onTranslatedTap: ((x: Float, y: Float) -> Boolean)? = null
+
+    private var lastTap: PointF? = null
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_UP) lastTap = PointF(ev.x, ev.y)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    /** The page pixel under a point of this view, or null when there is no image to map onto. */
+    fun imagePointAt(x: Float, y: Float): PointF? = when (val view = pageView) {
+        is SubsamplingScaleImageView -> view.viewToSourceCoord(x, y)
+        else -> {
+            val image = view as? ImageView ?: return null
+            val drawable = image.drawable ?: return null
+            val inverse = Matrix()
+            if (!image.imageMatrix.invert(inverse)) return null
+            val point = PointF(x, y).also { inverse.mapPoints(it) }
+            // The drawable's own pixels are the page bitmap's pixels.
+            val inside = point.x >= 0 && point.y >= 0 &&
+                point.x <= drawable.intrinsicWidth && point.y <= drawable.intrinsicHeight
+            if (inside) point else null
+        }
+    }
+
+    /**
      * For automatic background. Will be set as background color when [onImageLoaded] is called.
      */
     var pageBackground: Drawable? = null
@@ -119,6 +149,12 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     @CallSuper
     open fun onViewClicked() {
+        val tap = lastTap
+        val correct = onTranslatedTap
+        if (correct != null && tap != null) {
+            val point = imagePointAt(tap.x, tap.y)
+            if (point != null && correct(point.x, point.y)) return
+        }
         onViewClicked?.invoke()
     }
 

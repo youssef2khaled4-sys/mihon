@@ -1648,6 +1648,56 @@ class ReaderViewModel(
      * A page whose drawing is on disk is used as it is; a page whose text is on disk but whose look
      * changed is redrawn from that text, so a change of font or colour costs no request.
      */
+    // Whether the next tap on a translated balloon opens the correction sheet instead of turning
+    // the page. Set from the translation pill, cleared when he cancels.
+    var correctingWords = false
+
+    /** A word he tapped inside a translated balloon, waiting for what it should say. */
+    data class CorrectionTarget(val balloon: String, val word: String)
+
+    private val _correction = MutableStateFlow<CorrectionTarget?>(null)
+
+    /** The correction sheet's target, or null when it is closed. */
+    val correction = _correction.asStateFlow()
+
+    /** A tap on the page while correcting: opens the sheet for the word under it. */
+    fun startCorrection(pageIndex: Int, x: Float, y: Float): Boolean {
+        if (!correctingWords) return false
+        val hit = translatedWordAt(pageIndex, x, y) ?: return false
+        if (hit.second.isBlank()) return false
+        _correction.value = CorrectionTarget(hit.first, hit.second)
+        return true
+    }
+
+    fun cancelCorrection() {
+        _correction.value = null
+    }
+
+    /**
+     * Remembers what the word should say and redraws the page he is on from its stored text, so the
+     * correction is visible immediately and on every page after it.
+     */
+    fun applyCorrection(right: String) {
+        val target = _correction.value ?: return
+        WordCorrections.remember(context, target.word, right)
+        _correction.value = null
+        val current = state.value
+        val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1) ?: return
+        val url = currentChapterUrl()
+        if (url != null) TranslationStore.invalidate(context, url, page.index)
+        translatedPages.remove(page)
+        restyleJob?.cancel()
+        restyleJob = viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                translateAndRender(page, {}, autoTranslationKey, autoTranslationEngine)
+            }
+            if (outcome is TranslationOutcome.Done) {
+                translatedPages[page] = TranslatedPage(outcome.image)
+                applyTranslation(page, outcome.image)
+            }
+        }
+    }
+
     // What each page's translated words ended up as on screen: the block's Arabic and every word's
     // rect. The tap layer reads this so a tap lands on the word he actually sees.
     private val paintedPages = LinkedHashMap<Int, List<PageTranslator.PaintedBlock>>()

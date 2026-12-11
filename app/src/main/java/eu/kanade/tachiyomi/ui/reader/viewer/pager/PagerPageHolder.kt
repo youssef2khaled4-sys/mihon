@@ -57,6 +57,8 @@ class PagerPageHolder(
 
     init {
         pageColorFilter = viewer.pageColorFilter
+        // While he is correcting a word, a tap on the page picks the word instead of turning it.
+        onTranslatedTap = { x, y -> viewer.activity.viewModel.startCorrection(page.index, x, y) }
         loadJob = scope.launch { loadPageAndProcessStatus() }
     }
 

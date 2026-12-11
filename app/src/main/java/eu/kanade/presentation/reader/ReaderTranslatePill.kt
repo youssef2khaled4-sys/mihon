@@ -32,9 +32,11 @@ import androidx.compose.ui.unit.dp
 fun ReaderTranslatePill(
     translated: Boolean,
     autoTurn: Boolean,
+    correcting: Boolean,
     onTranslate: () -> Unit,
     onTranslateLongClick: () -> Unit,
     onAutoTurnToggle: () -> Unit,
+    onCorrectToggle: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -59,6 +61,16 @@ fun ReaderTranslatePill(
                 },
                 onClick = onAutoTurnToggle,
             )
+            if (translated) {
+                Text(
+                    text = "صحّح",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (correcting) MaterialTheme.colorScheme.primary else quiet,
+                    modifier = Modifier
+                        .pointerInput(Unit) { detectTapGestures(onTap = { onCorrectToggle() }) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                )
+            }
             Text(
                 text = if (translated) "الأصلي" else "ترجمة",
                 style = MaterialTheme.typography.labelLarge,

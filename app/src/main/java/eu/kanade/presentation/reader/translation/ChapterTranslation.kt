@@ -41,6 +41,20 @@ object TranslationStore {
         runCatching { fileFor(context, chapterUrl, index, key).writeBytes(bytes) }
     }
 
+    /**
+     * Drops the drawn image of one page and keeps its text, so the next draw costs no request. A
+     * correction he makes has to reach the page he is looking at, and that page's image is already
+     * on disk.
+     */
+    fun invalidate(context: Context, chapterUrl: String, index: Int) {
+        runCatching {
+            val prefix = "${chapterUrl.hashCode()}-$index-"
+            dir(context).listFiles()?.forEach { file ->
+                if (file.name.startsWith(prefix)) file.delete()
+            }
+        }
+    }
+
     fun clear(context: Context) {
         runCatching { dir(context).deleteRecursively() }
         TranslationTextStore.clear(context)

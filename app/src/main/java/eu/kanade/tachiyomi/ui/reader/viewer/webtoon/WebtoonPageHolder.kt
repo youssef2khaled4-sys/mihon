@@ -80,6 +80,10 @@ class WebtoonPageHolder(
         frame.onImageLoaded = { onImageDecoded() }
         frame.onImageLoadError = { error -> setError(error) }
         frame.onScaleChanged = { viewer.activity.hideMenu() }
+        // While he is correcting a word, a tap on the page picks the word instead of turning it.
+        frame.onTranslatedTap = { x, y ->
+            page?.let { viewer.activity.viewModel.startCorrection(it.index, x, y) } ?: false
+        }
     }
 
     /**
