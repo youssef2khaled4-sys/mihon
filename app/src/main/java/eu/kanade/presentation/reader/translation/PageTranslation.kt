@@ -204,6 +204,19 @@ object PageTranslator {
         val fontSize: Float,
         val lines: Int,
         val fits: Boolean,
+        val words: List<WordBox> = emptyList(),
+    )
+
+    /**
+     * One word as it ended up on the page, after wrapping, shrinking and growing. The reader turns a
+     * tap into one of these, so a tap on a word opens that word and not its neighbour.
+     */
+    data class WordBox(
+        val text: String,
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
     )
 
     /**
@@ -1205,7 +1218,50 @@ object PageTranslator {
             fontSize = size,
             lines = layout.lineCount,
             fits = fits,
+            words = wordBoxes(layout, text, painted, inset),
         )
+    }
+
+    /**
+     * Every word's rect on the page, measured from the same layout that was drawn, so the tap
+     * targets match the fitted, shrunk or grown text exactly.
+     */
+    private fun wordBoxes(
+        layout: StaticLayout,
+        text: String,
+        painted: RectF,
+        inset: Float,
+    ): List<WordBox> {
+        val originX = painted.left + inset
+        val originY = painted.centerY() - layout.height / 2f
+        val out = ArrayList<WordBox>()
+        for (line in 0 until layout.lineCount) {
+            val start = layout.getLineStart(line)
+            val end = layout.getLineEnd(line)
+            val top = originY + layout.getLineTop(line)
+            val bottom = originY + layout.getLineBottom(line)
+            var index = start
+            while (index < end) {
+                while (index < end && !text[index].isLetterOrDigit()) index++
+                val wordStart = index
+                while (index < end &&
+                    (text[index].isLetterOrDigit() || text[index] == '\'' || text[index] == '\u2019')
+                ) {
+                    index++
+                }
+                if (index <= wordStart) continue
+                val a = layout.getPrimaryHorizontal(wordStart)
+                val b = layout.getPrimaryHorizontal(index)
+                out += WordBox(
+                    text = text.substring(wordStart, index),
+                    left = originX + min(a, b),
+                    top = top,
+                    right = originX + max(a, b),
+                    bottom = bottom,
+                )
+            }
+        }
+        return out
     }
 
     /** Whether a colour is close enough to the bubble's own to count as part of it. */
