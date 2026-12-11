@@ -530,6 +530,8 @@ object PageTranslator {
         raw.forEachIndexed { index, block -> block.members += index }
 
         val units = mergeBubbles(raw)
+        // One balloon read twice, or a clause the recogniser repeated, is one line on the page.
+        for (unit in units) unit.text = TextRepeats.collapse(unit.text)
         // Proper nouns are hidden before the text leaves the device: the free engine reads a name as
         // an ordinary word and garbles it. The placeholders come back untouched and the names are
         // put back below, after the guard has run, so they stay exactly as the source wrote them.
@@ -633,7 +635,7 @@ object PageTranslator {
             if (guarded.changed) guardChanged++
             if (guarded.flagged) guardFlagged += index
             out += TranslatedBlock(
-                text = WordCorrections.apply(names.show(guarded.text)),
+                text = WordCorrections.apply(TextRepeats.collapse(names.show(guarded.text))),
                 left = unit.box.left / width.toFloat(),
                 top = unit.box.top / height.toFloat(),
                 right = unit.box.right / width.toFloat(),
@@ -685,7 +687,7 @@ object PageTranslator {
             // Only a read that is almost the same block, with the same words, is a duplicate. A
             // short block that merely sits on top of a neighbour (a lone "8", a one-word balloon)
             // is its own text and is kept, because dropping it leaves English on the page.
-            if (into.any { covered(it.box, box) && it.text.contains(line) }) continue
+            if (into.any { covered(it.box, box) && TextRepeats.isDuplicate(it.text, line) }) continue
             if (requireScript && !isPlausible(language, line)) continue
             into += RawBlock(language, line, box)
         }
