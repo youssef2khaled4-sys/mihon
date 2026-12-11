@@ -23,7 +23,9 @@ data class ChapterPassState(
  * that redraw costs nothing.
  */
 object TranslationStore {
-    private const val VERSION = 1
+    // Bumped when the way a page is built changes: anything an older build stored is then treated
+    // as absent and the page is translated again by the new pipeline.
+    private const val VERSION = 2
 
     fun imageKey(look: TranslationLook, engine: TranslationEngine): String =
         "$VERSION-${look.font.name}-${look.colour.name}-${look.sizePercent}-${look.letterCase.name}-" +
@@ -76,7 +78,8 @@ object TranslationStore {
  * twice.
  */
 object TranslationTextStore {
-    private const val VERSION = 1
+    // Same reason as TranslationStore: text stored by an older build must never be drawn again.
+    private const val VERSION = 2
 
     fun textKey(look: TranslationLook, engine: TranslationEngine): String =
         "$VERSION-${engine.name}-${if (look.careful) "careful" else "fast"}-${look.fromLanguage}"

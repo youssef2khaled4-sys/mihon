@@ -16,13 +16,28 @@ enum class TranslationEngine(val label: String) {
 
 /** Which engine the reader uses. Not a secret, so it lives in plain preferences. */
 object TranslationSettings {
+    private const val CACHE_VERSION = 2
+
     private const val PREFS = "translation_engine"
     private const val PREF_ENGINE = "engine"
     private const val PREF_AUTO_NEXT = "auto_next"
     private const val PREF_GEMINI_MODEL = "gemini_model"
     private const val PREF_CAREFUL = "careful_reread"
     private const val PREF_FILL_DEFAULTED = "fill_default_paper"
+    private const val PREF_CACHE_VERSION = "translation_cache_version"
     private const val PREF_COLOUR_DEFAULTED = "colour_default_original"
+
+    /**
+     * Drops everything an older build cached, once, so a page he already read is translated again
+     * with the current pipeline instead of showing the text it was drawn with months of builds ago.
+     * The stores are keyed by version too; this also reclaims the disk the old entries hold.
+     */
+    fun migrateCache(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getInt(PREF_CACHE_VERSION, 0) >= CACHE_VERSION) return
+        TranslationStore.clear(context)
+        prefs.edit().putInt(PREF_CACHE_VERSION, CACHE_VERSION).apply()
+    }
 
     fun engine(context: Context): TranslationEngine = TranslationEngine.from(
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PREF_ENGINE, null),

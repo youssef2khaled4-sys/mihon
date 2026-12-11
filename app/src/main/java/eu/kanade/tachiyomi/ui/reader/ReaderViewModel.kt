@@ -1773,10 +1773,12 @@ class ReaderViewModel(
                 // The look changed, or the drawing was cleared: redraw what he already paid for.
                 TranslationTrace.add("نص محفوظ: صفحة ${page.index + 1}")
                 // A correction he made after this page was cached still reaches it.
+                TranslationSettings.migrateCache(context)
                 WordCorrections.init(context)
                 blocks = savedText.map { it.copy(text = WordCorrections.apply(it.text)) }
             } else {
                 warnIfOnline(engine, apiKey)
+                TranslationSettings.migrateCache(context)
                 WordCorrections.init(context)
                 val result = runCatching {
                     PageTranslator.translate(bitmap, onStatus, apiKey, engine, look, batch = batch)
