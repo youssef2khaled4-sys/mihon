@@ -107,6 +107,7 @@ import tachiyomi.source.local.image.LocalCoverManager
 import tachiyomi.source.local.isLocal
 import java.io.ByteArrayInputStream
 import java.util.LinkedHashMap
+import kotlin.math.max
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant

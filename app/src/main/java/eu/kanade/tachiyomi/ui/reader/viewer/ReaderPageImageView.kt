@@ -118,7 +118,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
             val drawable = image.drawable ?: return null
             val inverse = Matrix()
             if (!image.imageMatrix.invert(inverse)) return null
-            val point = PointF(x, y).also { inverse.mapPoints(it) }
+            val mapped = floatArrayOf(x, y)
+            inverse.mapPoints(mapped)
+            val point = PointF(mapped[0], mapped[1])
             // The drawable's own pixels are the page bitmap's pixels.
             val inside = point.x >= 0 && point.y >= 0 &&
                 point.x <= drawable.intrinsicWidth && point.y <= drawable.intrinsicHeight
