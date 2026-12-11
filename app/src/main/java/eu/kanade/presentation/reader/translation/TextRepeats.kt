@@ -46,7 +46,13 @@ object TextRepeats {
         var at = 0
         var hits = 0
         for (word in words) {
-            val found = hostWords.indexOf(word, at)
+            var found = -1
+            for (index in at until hostWords.size) {
+                if (hostWords[index] == word) {
+                    found = index
+                    break
+                }
+            }
             if (found >= 0) {
                 hits++
                 at = found + 1
