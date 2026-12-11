@@ -1648,13 +1648,11 @@ class ReaderViewModel(
      * A page whose drawing is on disk is used as it is; a page whose text is on disk but whose look
      * changed is redrawn from that text, so a change of font or colour costs no request.
      */
-    /**
-     * What each page's translated words ended up as on screen: the block's Arabic and every word's
-     * rect. The tap layer reads this so a tap lands on the word he actually sees.
-     */
+    // What each page's translated words ended up as on screen: the block's Arabic and every word's
+    // rect. The tap layer reads this so a tap lands on the word he actually sees.
     private val paintedPages = LinkedHashMap<Int, List<PageTranslator.PaintedBlock>>()
 
-    /** The balloon and the word under a tap, in page-bitmap coordinates. */
+    // The balloon and the word under a tap, in page-bitmap coordinates.
     fun translatedWordAt(pageIndex: Int, x: Float, y: Float): Pair<String, String>? {
         val painted = paintedPages[pageIndex] ?: return null
         for (block in painted) {
@@ -1671,7 +1669,7 @@ class ReaderViewModel(
         return null
     }
 
-    /** Remembers what a page's painted words look like, keeping only the pages he can still reach. */
+    // Remembers what a page's painted words look like, keeping only the pages he can still reach.
     private fun rememberPainted(pageIndex: Int, blocks: List<PageTranslator.PaintedBlock>) {
         paintedPages[pageIndex] = blocks
         if (paintedPages.size > 8) {
