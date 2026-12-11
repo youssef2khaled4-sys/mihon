@@ -1648,6 +1648,38 @@ class ReaderViewModel(
      * A page whose drawing is on disk is used as it is; a page whose text is on disk but whose look
      * changed is redrawn from that text, so a change of font or colour costs no request.
      */
+    /**
+     * What each page's translated words ended up as on screen: the block's Arabic and every word's
+     * rect. The tap layer reads this so a tap lands on the word he actually sees.
+     */
+    private val paintedPages = LinkedHashMap<Int, List<PageTranslator.PaintedBlock>>()
+
+    /** The balloon and the word under a tap, in page-bitmap coordinates. */
+    fun translatedWordAt(pageIndex: Int, x: Float, y: Float): Pair<String, String>? {
+        val painted = paintedPages[pageIndex] ?: return null
+        for (block in painted) {
+            if (x < block.left || x > block.right || y < block.top || y > block.bottom) continue
+            val word = block.words.firstOrNull { x >= it.left && x <= it.right && y >= it.top && y <= it.bottom }
+                ?: block.words.minByOrNull { word ->
+                    val dx = max(0f, max(word.left - x, x - word.right))
+                    val dy = max(0f, max(word.top - y, y - word.bottom))
+                    dx * dx + dy * dy
+                }
+                ?: return block.text to ""
+            return block.text to word.text
+        }
+        return null
+    }
+
+    /** Remembers what a page's painted words look like, keeping only the pages he can still reach. */
+    private fun rememberPainted(pageIndex: Int, blocks: List<PageTranslator.PaintedBlock>) {
+        paintedPages[pageIndex] = blocks
+        if (paintedPages.size > 8) {
+            val oldest = paintedPages.keys.firstOrNull()
+            if (oldest != null) paintedPages.remove(oldest)
+        }
+    }
+
     private suspend fun translateAndRender(
         page: ReaderPage,
         onStatus: (String) -> Unit,
@@ -1713,11 +1745,13 @@ class ReaderViewModel(
                 note = result.note
                 if (url != null) TranslationTextStore.save(context, url, page.index, textKey, blocks)
             }
-            val image = PageTranslator.renderOverlay(bitmap, blocks, look = look)
+            val paintedBlocks = ArrayList<PageTranslator.PaintedBlock>()
+            val image = PageTranslator.renderOverlay(bitmap, blocks, painted = paintedBlocks, look = look)
                 ?: return TranslationOutcome.Failed(
                     "تعذّر تجهيز صورة الترجمة",
                     retryable = true,
                 )
+            rememberPainted(page.index, paintedBlocks)
             if (url != null) TranslationStore.save(context, url, page.index, imageKey, image)
             TranslationOutcome.Done(image, note)
         } finally {
