@@ -517,6 +517,11 @@ object PageTranslator {
         raw.forEachIndexed { index, block -> block.members += index }
 
         val units = mergeBubbles(raw)
+        // Proper nouns are hidden before the text leaves the device: the free engine reads a name as
+        // an ordinary word and garbles it. The placeholders come back untouched and the names are
+        // put back below, after the guard has run, so they stay exactly as the source wrote them.
+        val names = NameProtection.of(units.map { it.text })
+        for (unit in units) unit.text = names.hide(unit.text)
         val out = ArrayList<TranslatedBlock>()
         val failures = ArrayList<String>()
         // The generative backend first when the user has entered a key of his own. Anything it
@@ -607,7 +612,7 @@ object PageTranslator {
         for ((index, unit) in units.withIndex()) {
             val arabic = finished[index]
             if (arabic.isNullOrBlank()) {
-                failures += "«${unit.text.take(28)}»"
+                failures += "«${names.show(unit.text).take(28)}»"
                 continue
             }
             // Every backend's output passes the guard: it rewrites, it never drops a line.
@@ -615,7 +620,7 @@ object PageTranslator {
             if (guarded.changed) guardChanged++
             if (guarded.flagged) guardFlagged += index
             out += TranslatedBlock(
-                text = guarded.text,
+                text = names.show(guarded.text),
                 left = unit.box.left / width.toFloat(),
                 top = unit.box.top / height.toFloat(),
                 right = unit.box.right / width.toFloat(),
