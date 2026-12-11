@@ -14,14 +14,22 @@ import java.util.concurrent.TimeUnit
  * drop a request under load: every failure is returned as an error and the caller falls back to the
  * on-device translator instead of failing the page.
  *
- * The page is sent as one text in reading order so the lines keep their context; the reply is split
- * back per line and the count is checked, and when it does not match, the lines are sent one by one.
+ * The page is sent as one HTML block, the bubbles joined by <br> in reading order, and nothing of
+ * ours in the text. That shape is the one that reads like prose: sent with plain newlines the
+ * endpoint translates each line as its own sentence, and with ids in front of every line it starts
+ * translating the ids too. The reply is split on the same breaks and the count is checked; when it
+ * does not match, the lines are sent one at a time instead of guessing which Arabic belongs where.
  */
 object OnlineTranslator {
     private const val ENDPOINT = "https://translate.googleapis.com/translate_a/single"
 
     /** One request stays well under a query string's length limit. */
     private const val MAX_SCENE_CHARS = 1400
+
+    /** What the bubbles are joined by: a line break Google reads as a document, not a sentence. */
+    private const val BREAK_TEXT = "<br>"
+
+    private val BREAK = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
 
     class Outcome(val lines: Map<Int, String>?, val error: String?)
 
@@ -32,24 +40,19 @@ object OnlineTranslator {
 
     suspend fun translate(lines: List<Pair<Int, String>>): Outcome = withContext(Dispatchers.IO) {
         if (lines.isEmpty()) return@withContext Outcome(emptyMap(), null)
-        // The whole page in reading order, every line tagged with its id: the same shape the key
-        // engine gets. Sending the lines one by one is what made the Arabic read word for word.
         val result = HashMap<Int, String>()
         for (chunk in chunksOf(lines)) {
-            val scene = chunk.joinToString("\n") { (id, text) -> "$id|" + text.replace("\n", " ") }
-            val whole = call(scene)
+            // The whole chunk in reading order, as one HTML block, with nothing of ours in it.
+            val joined = chunk.joinToString(BREAK_TEXT) { (_, text) -> text.replace("\n", " ").trim() }
+            val whole = call(joined)
             if (whole.error != null) return@withContext Outcome(null, whole.error)
-            val tagged = parseTagged(whole.text.orEmpty(), chunk.map { it.first })
-            if (tagged != null) {
-                result += tagged
+            val parts = splitLines(whole.text.orEmpty())
+            if (parts.size == chunk.size && parts.none { it.isEmpty() }) {
+                chunk.forEachIndexed { index, line -> result[line.first] = parts[index] }
                 continue
             }
-            // The endpoint reformatted the tags: split by line, then finally one by one.
-            val split = whole.text.orEmpty().split("\n").map { it.trim() }
-            if (split.size == chunk.size && split.none { it.isEmpty() }) {
-                chunk.forEachIndexed { index, line -> result[line.first] = split[index] }
-                continue
-            }
+            // The reply did not come back line for line: ask for each line on its own rather than
+            // guess which Arabic belongs to which bubble.
             for ((id, text) in chunk) {
                 val single = call(text)
                 if (single.error != null) return@withContext Outcome(null, single.error)
@@ -59,6 +62,13 @@ object OnlineTranslator {
             }
         }
         Outcome(result, null)
+    }
+
+    /** The reply split back where the bubbles were joined. */
+    private fun splitLines(reply: String): List<String> {
+        val byBreak = reply.split(BREAK).map { it.trim() }
+        if (byBreak.size > 1) return byBreak
+        return reply.split("\n").map { it.trim() }
     }
 
     /** The page split into requests small enough for a query string. */
@@ -78,20 +88,6 @@ object OnlineTranslator {
         }
         if (current.isNotEmpty()) chunks += current
         return chunks
-    }
-
-    /** id to line from a reply that kept the `id|` tags. */
-    private fun parseTagged(reply: String, ids: List<Int>): Map<Int, String>? {
-        val found = HashMap<Int, String>()
-        for (raw in reply.lines()) {
-            val line = raw.trim()
-            val separator = line.indexOf('|')
-            if (separator <= 0) continue
-            val id = line.substring(0, separator).trim().toIntOrNull() ?: continue
-            val value = line.substring(separator + 1).trim()
-            if (value.isNotEmpty()) found[id] = value
-        }
-        return if (ids.all { found.containsKey(it) }) found else null
     }
 
     private class Reply(val text: String?, val error: String?)
