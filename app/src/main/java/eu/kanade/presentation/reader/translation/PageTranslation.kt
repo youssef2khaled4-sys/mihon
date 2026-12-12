@@ -275,7 +275,8 @@ object PageTranslator {
         var top = 0
         while (top < height) {
             val h = min(TILE_HEIGHT, height - top)
-            out += Tile(top, h)
+            // A slice with no rows cannot hold text; it only produced "بلوك 1200-0: نص قليل" lines.
+            if (h > 0) out += Tile(top, h)
             if (top + h >= height) break
             top += step
         }
@@ -384,15 +385,29 @@ object PageTranslator {
             Triple(true, 1.6f, "معكوس ومكبّر"),
         )
         var lastError: String? = null
+        var bestText: MlKitText? = null
+        var bestScore = -1
+        var bestNote = "مفيش نص"
+        // Every attempt is tried, not just the first one that comes back with something: a dark page
+        // returns a few characters of noise on the plain read, and stopping there threw away the
+        // inverted and enlarged reads that exist for exactly that page.
         for ((invert, scale, note) in attempts) {
             val (text, error) = readTile(bitmap, tile, recognizer, invert = invert, scale = scale)
             if (error != null) lastError = error
-            if (text != null && scriptScore(recognizer.language, text) >= minText(recognizer.language)) {
-                return Triple(text, null, note)
+            if (text == null) continue
+            val score = scriptScore(recognizer.language, text)
+            if (score > bestScore) {
+                bestScore = score
+                bestText = text
+                bestNote = note
             }
-            if (text != null) return Triple(text, lastError, "$note (نص قليل)")
+            if (score >= minText(recognizer.language)) return Triple(text, null, note)
         }
-        return Triple(null, lastError ?: "مفيش نص", "مفيش نص")
+        return if (bestText != null) {
+            Triple(bestText, lastError, "$bestNote (نص قليل)")
+        } else {
+            Triple(null, lastError ?: "مفيش نص", "مفيش نص")
+        }
     }
 
     private fun matchesScript(language: String, ch: Char): Boolean = when (language) {
@@ -458,6 +473,9 @@ object PageTranslator {
         var probeTile: Tile? = null
         var primaryRun: Triple<Recognizer, MlKitText?, Int>? = null
         var probeScores: List<Triple<Recognizer, MlKitText?, Int>> = emptyList()
+        var weakRun: Triple<Recognizer, MlKitText?, Int>? = null
+        var weakTile: Tile? = null
+        var weakScores: List<Triple<Recognizer, MlKitText?, Int>> = emptyList()
         for (candidate in probes) {
             val scored = ArrayList<Triple<Recognizer, MlKitText?, Int>>()
             for (recognizer in recognizers) {
@@ -469,6 +487,10 @@ object PageTranslator {
                 )
                 scored += Triple(recognizer, text, scriptScore(recognizer.language, text))
             }
+            TranslationTrace.add(
+                "سكربت ${candidate.top}-${candidate.top + candidate.height}: " +
+                    scored.joinToString(" ") { "${it.first.language}=${it.third}" },
+            )
             val best = scored.filter { it.second != null }.maxByOrNull { it.third }
             if (best != null && best.third >= minText(best.first.language)) {
                 probeTile = candidate
@@ -476,6 +498,19 @@ object PageTranslator {
                 probeScores = scored
                 break
             }
+            // Not enough to call the page readable, but if anything at all was recognised keep it:
+            // the blocks decide for themselves below, and a page whose balloons are small should not
+            // come back empty because the page total fell short.
+            if (best != null && best.third > 0 && (weakRun == null || best.third > weakRun!!.third)) {
+                weakRun = best
+                weakTile = candidate
+                weakScores = scored
+            }
+        }
+        if (probeTile == null && weakRun != null) {
+            probeTile = weakTile
+            primaryRun = weakRun
+            probeScores = weakScores
         }
         // Last resort before calling the page unreadable: the whole page in one read, the way a
         // full-page panel of small text needs it.
@@ -493,7 +528,16 @@ object PageTranslator {
                 probeTile = whole
                 primaryRun = best
                 probeScores = scored
+            } else if (best != null && best.third > 0 && (weakRun == null || best.third > weakRun!!.third)) {
+                weakRun = best
+                weakTile = whole
+                weakScores = scored
             }
+        }
+        if (probeTile == null && weakRun != null) {
+            probeTile = weakTile
+            primaryRun = weakRun
+            probeScores = weakScores
         }
         val probe = probeTile
         val primary = primaryRun
@@ -716,12 +760,19 @@ object PageTranslator {
                 continue
             }
             if (line.isEmpty()) continue
+            // A block has to carry at least two characters of the script that read it. Without this
+            // a page of artwork can produce a stray mark, and a stray mark becomes invented Arabic
+            // on a balloon that has no text at all.
+            if (line.count { matchesScript(language, it) } < 2) continue
             // Tiles overlap and a second recogniser adds what the first missed: never paint twice.
             // Only a read that is almost the same block, with the same words, is a duplicate. A
             // short block that merely sits on top of a neighbour (a lone "8", a one-word balloon)
             // is its own text and is kept, because dropping it leaves English on the page.
             if (into.any { covered(it.box, box) && TextRepeats.isDuplicate(it.text, line) }) continue
             if (requireScript && !isPlausible(language, line)) continue
+            if (requireScript) {
+                TranslationTrace.add("فقرة $language: ${line.length} حرف · ${line.take(24)}")
+            }
             into += RawBlock(language, line, box)
         }
     }
