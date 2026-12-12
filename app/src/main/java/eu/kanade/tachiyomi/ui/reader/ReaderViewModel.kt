@@ -1772,6 +1772,7 @@ class ReaderViewModel(
             }
             val blocks: List<TranslatedBlock>
             var note: String? = null
+            var cacheable = true
             if (savedText != null) {
                 // The look changed, or the drawing was cleared: redraw what he already paid for.
                 TranslationTrace.add("نص محفوظ: صفحة ${page.index + 1}")
@@ -1800,7 +1801,8 @@ class ReaderViewModel(
                 blocks = result.blocks
                 pageNames = result.names
                 note = result.note
-                if (url != null) TranslationTextStore.save(context, url, page.index, textKey, blocks)
+                cacheable = result.cache
+                if (cacheable && url != null) TranslationTextStore.save(context, url, page.index, textKey, blocks)
             }
             val paintedBlocks = ArrayList<PageTranslator.PaintedBlock>()
             val image = PageTranslator.renderOverlay(bitmap, blocks, painted = paintedBlocks, look = look)
@@ -1813,7 +1815,7 @@ class ReaderViewModel(
             if (pageNames.isNotEmpty()) {
                 viewModelScope.launch { NameTransliteration.fetch(context, pageNames) }
             }
-            if (url != null) TranslationStore.save(context, url, page.index, imageKey, image)
+            if (cacheable && url != null) TranslationStore.save(context, url, page.index, imageKey, image)
             TranslationOutcome.Done(image, note)
         } finally {
             bitmap.recycle()

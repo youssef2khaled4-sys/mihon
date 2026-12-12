@@ -1,6 +1,7 @@
 package eu.kanade.presentation.reader.translation
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -29,14 +30,17 @@ object GeminiTranslator {
     private const val ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 
     /** Preferred first, then any other flash model the key offers. */
+    // A full flash model first: the lite ones are what makes a page read thin, and one request now
+    // carries a whole page, so the limits are not the reason to start with the smaller model. The
+    // lite ids stay in the list for a key that offers nothing else.
     private val preferred = listOf(
-        "gemini-3.5-flash-lite",
         "gemini-3.5-flash",
         "gemini-3-flash",
-        "gemini-3-flash-lite",
         "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
         "gemini-flash-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-lite",
+        "gemini-2.5-flash-lite",
     )
 
     class Outcome(val lines: Map<Int, String>?, val error: String?)
@@ -83,18 +87,18 @@ object GeminiTranslator {
                 JSONObject()
                     .put("temperature", 0.2)
                     .put("topP", 0.95)
-                    .put("maxOutputTokens", 4096),
+                    .put("maxOutputTokens", 8192),
             )
         }
         var id = model ?: resolveModel(key)?.first
         if (id == null) return@withContext Outcome(null, lastResolveError ?: "مش قادر أجيب موديل للمفتاح ده")
-        var payload = call(key, id, body.toString())
-        if (payload.error != null && payload.error.contains("404")) {
+        var payload = callQuietly(key, id, body.toString())
+        if (payload.error != null && payload.code == 404) {
             // The id was retired under us: ask again and retry the same request once.
             model = null
             id = resolveModel(key)?.first
             if (id == null) return@withContext Outcome(null, lastResolveError ?: payload.error)
-            payload = call(key, id, body.toString())
+            payload = callQuietly(key, id, body.toString())
         }
         if (payload.error != null) return@withContext Outcome(null, payload.error)
         val parsed = parseReply(
@@ -102,7 +106,7 @@ object GeminiTranslator {
             if (focus == null) lines.map { it.first } else listOf(focus),
         )
         if (parsed == null) {
-            Outcome(null, "رد الموديل مش مطابق: لازم سطر واحد لكل id")
+            Outcome(null, "الموديل رد بشكل مش متوقع (مش سطر لكل فقاعة). بجرب تاني.")
         } else {
             Outcome(parsed, null)
         }
@@ -152,6 +156,7 @@ object GeminiTranslator {
         }
         val chosen = preferred.firstOrNull { wanted -> names.any { it.first == wanted } }
             ?: names.map { it.first }.firstOrNull { it.contains("flash") }
+            ?: names.map { it.first }.firstOrNull { it.contains("gemini") }
             ?: names.first().first
         model = chosen
         chosen to (names.firstOrNull { it.first == chosen }?.second ?: chosen)
@@ -173,7 +178,31 @@ object GeminiTranslator {
         call(key, chosen, body.toString()).error
     }
 
-    private class Payload(val text: String?, val error: String?)
+    private class Payload(val text: String?, val error: String?, val code: Int = 0)
+
+    /**
+     * A refusal on quota is the provider asking for a moment, not a failed page: the limit refills
+     * on its own, so the same request is sent again after a short wait instead of handing the page
+     * a quota message. Three waits, and what is left after them is a real refusal.
+     */
+    private suspend fun callQuietly(key: String, id: String, body: String): Payload {
+        var payload = call(key, id, body)
+        for (wait in QUOTA_WAITS) {
+            val why = payload.error
+            if (why == null || !isQuota(payload.code, why)) return payload
+            delay(wait)
+            payload = call(key, id, body)
+        }
+        return payload
+    }
+
+    private fun isQuota(code: Int, error: String): Boolean {
+        if (code == 429) return true
+        val lower = error.lowercase()
+        return "429" in lower || "resource_exhausted" in lower || "quota" in lower
+    }
+
+    private val QUOTA_WAITS = longArrayOf(6_000L, 15_000L, 30_000L)
 
     private fun call(key: String, id: String, body: String): Payload {
         val request = Request.Builder()
@@ -185,9 +214,9 @@ object GeminiTranslator {
             client.newCall(request).execute().use { response ->
                 val payload = response.body?.string().orEmpty()
                 if (response.isSuccessful) {
-                    Payload(payload, null)
+                    Payload(payload, null, response.code)
                 } else {
-                    Payload(null, providerError(payload, response.code))
+                    Payload(null, providerError(payload, response.code), response.code)
                 }
             }
         } catch (e: Exception) {
@@ -195,28 +224,38 @@ object GeminiTranslator {
         }
     }
 
+    /**
+     * What he reads when the provider refuses. Each line says what happened and what he can do
+     * about it, because a raw HTTP body is not something he can act on. The raw detail goes to the
+     * trace, where the diagnostic panel can show it.
+     */
     private fun providerError(payload: String, code: Int): String {
         val error = runCatching { JSONObject(payload).optJSONObject("error") }.getOrNull()
         val status = error?.optString("status").orEmpty()
         val message = error?.optString("message").orEmpty()
-        val cause = when {
+        TranslationTrace.add("Gemini: HTTP $code $status $message".trim())
+        return when {
             message.contains("API key not valid", ignoreCase = true) ||
-                message.contains("API_KEY_INVALID", ignoreCase = true) -> "المفتاح غلط أو مش صالح"
+                message.contains("API_KEY_INVALID", ignoreCase = true) ->
+                "المفتاح غلط أو مش صالح. امسحه من شاشة الترجمة والصق مفتاح جديد."
             message.contains("SERVICE_DISABLED", ignoreCase = true) ||
                 message.contains("has not been used in project", ignoreCase = true) ->
-                "الـ Generative Language API مش مفعّل على مشروع المفتاح"
+                "خدمة Gemini مش مفعّلة على مشروع المفتاح ده. فعّلها من Google AI Studio وجرب تاني."
             message.contains("location is not supported", ignoreCase = true) ->
-                "جوجل بترفض الطلبات من الدولة دي، ومصر من الدول اللي بتترفض"
-            code == 404 -> "الموديل اللي بيستخدمه التطبيق مش متاح للمفتاح ده"
-            code == 429 -> "عدّيت الحد المسموح، استنى شوية وجرب تاني"
-            code == 401 -> "المفتاح مرفوض"
-            code == 403 -> "المفتاح مش مسموح له يستخدم الخدمة دي"
-            status == "FAILED_PRECONDITION" -> "جوجل رافضة الطلب من الدولة أو الحساب ده"
-            code == 400 -> "الطلب مرفوض، غالبًا المفتاح مش صالح للخدمة دي"
-            else -> "الطلب اترفض"
+                "جوجل بترفض الطلبات من الدولة دي، ومصر من الدول المرفوضة. لازم VPN."
+            code == 404 ->
+                "الموديل اللي التطبيق اختاره مش متاح للمفتاح ده. بجرب موديل تاني لوحده."
+            code == 429 ->
+                "المفتاح وصل حد الطلبات دلوقتي. التطبيق بيستنى ويجرب لوحده، مش محتاج تعمل حاجة."
+            code == 401 -> "المفتاح مرفوض. امسحه والصق مفتاح جديد من شاشة الترجمة."
+            code == 403 ->
+                "المفتاح مش مسموح له يستخدم الخدمة دي. اتأكد إنه مفتاح Gemini API من Google AI Studio."
+            status == "FAILED_PRECONDITION" ->
+                "جوجل رافضة الطلب من الحساب أو الدولة دي. جرب VPN."
+            code == 400 -> "جوجل رفضت الطلب. غالبًا المفتاح مش بيقبل الموديل ده، وهنجرب موديل تاني."
+            code >= 500 -> "سيرفر جوجل مش بيرد دلوقتي. هنجرب تاني لوحده."
+            else -> "جوجل مردتش على الطلب (كود $code). هنجرب تاني لوحده."
         }
-        val detail = if (message.isBlank()) "HTTP $code" else "HTTP $code $status: $message"
-        return "$cause. ($detail)"
     }
 
     /** Reads the reply into id to line, and refuses anything that is not exactly the ids we sent. */
@@ -230,7 +269,11 @@ object GeminiTranslator {
                 ?: return null
             buildString {
                 for (index in 0 until parts.length()) {
-                    append(parts.optJSONObject(index)?.optString("text").orEmpty())
+                    val part = parts.optJSONObject(index) ?: continue
+                    // A thinking model may send its reasoning back as a part of its own. It is not
+                    // the answer, and reading it as lines is what makes a good reply look wrong.
+                    if (part.optBoolean("thought", false)) continue
+                    append(part.optString("text").orEmpty())
                 }
             }
         }.getOrNull() ?: return null

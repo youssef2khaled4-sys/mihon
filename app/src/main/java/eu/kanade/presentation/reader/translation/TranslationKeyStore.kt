@@ -36,7 +36,15 @@ object TranslationKeyStore {
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(PREF_KEY, null)
             ?: return null
-        return runCatching { decrypt(stored) }.getOrNull()
+        val plain = runCatching { decrypt(stored) }.getOrNull()
+        if (plain == null) {
+            // The keystore entry behind it is gone (a restored backup, a cleared keystore), so the
+            // stored blob can never be read again. Dropping it makes the sheet say there is no key
+            // instead of showing a saved key that is silently not used.
+            TranslationTrace.add("مفتاح محفوظ مش بيتقرا، اتمسح")
+            clearKey(context)
+        }
+        return plain
     }
 
     fun clearKey(context: Context) {

@@ -470,7 +470,12 @@ class ReaderActivity : BaseActivity() {
                         onSave = {
                             TranslationKeyStore.saveKey(this@ReaderActivity, it)
                             translationHasKey = true
-                            viewModel.setTranslationDefaults(it, translationEngine)
+                            // A key he just pasted is the engine he means to use, so it becomes
+                            // the chosen one here. Stored behind a free-engine choice it would sit
+                            // unused, which is the one thing a key field must never do.
+                            TranslationSettings.setEngine(this@ReaderActivity, TranslationEngine.AI_KEY)
+                            translationEngine = TranslationEngine.AI_KEY
+                            viewModel.onEngineChosen(it, TranslationEngine.AI_KEY)
                         },
                         onRemove = {
                             TranslationKeyStore.clearKey(this@ReaderActivity)

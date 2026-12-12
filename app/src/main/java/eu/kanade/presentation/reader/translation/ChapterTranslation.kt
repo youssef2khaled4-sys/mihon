@@ -28,7 +28,7 @@ object TranslationStore {
     // same commit. Anything an older build stored is then treated as absent and the page is
     // translated again by the new pipeline. Without the bump a real fix is invisible on every page
     // the reader has already opened, and it reads as if nothing changed.
-    private const val VERSION = 6
+    private const val VERSION = 7
 
     fun imageKey(look: TranslationLook, engine: TranslationEngine): String =
         "$VERSION-${look.font.name}-${look.colour.name}-${look.sizePercent}-${look.letterCase.name}-" +
@@ -69,7 +69,7 @@ object TranslationStore {
     fun isRateLimited(error: String): Boolean {
         val lower = error.lowercase()
         return "429" in lower || "quota" in lower || "resource_exhausted" in lower ||
-            "rate" in lower || "too many" in lower
+            "rate" in lower || "too many" in lower || "حد الطلبات" in error
     }
 }
 
@@ -82,7 +82,7 @@ object TranslationStore {
  */
 object TranslationTextStore {
     // Same reason as TranslationStore: text stored by an older build must never be drawn again.
-    private const val VERSION = 6
+    private const val VERSION = 7
 
     fun textKey(look: TranslationLook, engine: TranslationEngine): String =
         "$VERSION-${engine.name}-${if (look.careful) "careful" else "fast"}-${look.fromLanguage}"

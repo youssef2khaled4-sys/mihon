@@ -167,6 +167,8 @@ object PageTranslator {
         val error: String? = null,
         val retryable: Boolean = false,
         val note: String? = null,
+        /** Whether this page may be stored, or is a stand-in while his key is refusing. */
+        val cache: Boolean = true,
         /** The names this page protected: their Arabic forms are fetched after the page is drawn. */
         val names: List<String> = emptyList(),
     )
@@ -620,23 +622,38 @@ object PageTranslator {
         var engine = "device"
         var translated: Map<Int, String>? = null
         val numbered = units.mapIndexed { index, unit -> index to unit.text }
-        // The engine the user picked first, then the online one, then the device: a rate limited or
-        // dead backend costs a little quality, never the page.
+        // With a key of his own the page stays on his key: a key that fails does not hand the page
+        // to the free endpoint he did not pick, and it does not stop the page on a quota message
+        // either. It goes to the on-device translator, which sends nothing anywhere.
+        var keyFailed = false
         if (engineChoice == TranslationEngine.AI_KEY && !apiKey.isNullOrBlank()) {
             onStatus("بترجم بمفتاحك...")
-            val each = translateBubbles(numbered, "gemini", apiKey, look.careful, onStatus, failures, batch)
-            if (each.isNotEmpty()) {
+            // One request carries the whole page unless the careful dial is on. A request per
+            // balloon is what a per-minute limit on his own key refuses on the first page he
+            // reads, and the page is the same page either way.
+            val each = translateBubbles(
+                numbered,
+                "gemini",
+                apiKey,
+                look.careful,
+                onStatus,
+                failures,
+                batch = batch || !look.careful,
+            )
+            // A page that came back mostly empty is not a translation: a reply that covers fewer
+            // than half the balloons is treated as the key failing, not as a page with gaps.
+            if (each.size * 2 >= numbered.size && each.isNotEmpty()) {
                 translated = each
                 engine = "gemini"
             } else {
-                val refused = failures.firstOrNull { TranslationStore.isRateLimited(it) }
-                if (refused != null) {
-                    // His key is out of quota for now. Handing the page to the free online engine
-                    // instead would send it somewhere he did not choose, so the page waits.
+                val quota = failures.any { TranslationStore.isRateLimited(it) }
+                if (quota && batch) {
+                    // The background pass waits a limit out and comes back to this page. Caching an
+                    // on-device page in the meantime would keep the weaker text for good.
                     return Run(
                         result = PageTranslationResult(
                             blocks = emptyList(),
-                            error = "مفتاحك وصل لحده دلوقتي: $refused",
+                            error = "حد الطلبات: المفتاح بيرفض دلوقتي",
                             retryable = true,
                         ),
                         pageWidth = width,
@@ -646,9 +663,12 @@ object PageTranslator {
                         units = units,
                     )
                 }
+                keyFailed = true
+                failures.lastOrNull()?.let { TranslationTrace.add("المفتاح مردش: $it") }
+                onStatus("المفتاح مردش، بترجم على الجهاز لحد ما يرجع")
             }
         }
-        if (translated == null && engineChoice != TranslationEngine.DEVICE) {
+        if (translated == null && engineChoice != TranslationEngine.DEVICE && !keyFailed) {
             onStatus("بترجم أونلاين...")
             val each = translateBubbles(numbered, "online", null, look.careful, onStatus, failures, batch)
             if (each.isNotEmpty()) {
@@ -730,6 +750,9 @@ object PageTranslator {
                 retryable = out.isEmpty(),
                 note = if (out.isEmpty()) null else skippedNote(unplaceable, failures),
                 names = names.names,
+                // A page the key refused and the device translated is shown now and not stored:
+                // the weaker text must not outlive the minute the key was limited.
+                cache = !keyFailed,
             ),
             pageWidth = width,
             pageHeight = height,
