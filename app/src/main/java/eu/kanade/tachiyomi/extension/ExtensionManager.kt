@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
@@ -52,6 +53,9 @@ import java.util.Locale
  */
 @Inject
 @SingleIn(AppScope::class)
+private const val DEFAULT_EXTENSION_STORE_URL =
+    "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb"
+
 class ExtensionManager(
     @AppCoroutineScope private val scope: CoroutineScope,
     private val context: Context,
@@ -93,7 +97,24 @@ class ExtensionManager(
     private val notLoadedExtensionMapFlow = MutableStateFlow(emptyMap<String, Extension.NotLoaded>())
     val notLoadedExtensionsFlow = notLoadedExtensionMapFlow.mapExtensionsWhenInitialized()
 
+    /**
+     * The extension catalogue the app ships with. A fresh install used to show an empty list, which
+     * reads as "no extensions exist"; the store is added once, and if he removes it, it stays removed.
+     */
+    private fun ensureDefaultStore() {
+        if (preferences.defaultExtensionStoreAdded.get()) return
+        preferences.defaultExtensionStoreAdded.set(true)
+        scope.launch(Dispatchers.IO) {
+            val existing = runCatching { extensionStoreRepository.stores.first() }.getOrDefault(emptyList())
+            if (existing.isEmpty()) {
+                extensionStoreRepository.insert(DEFAULT_EXTENSION_STORE_URL)
+                    .onFailure { logcat(LogPriority.ERROR, it) { "Failed to add the default extension store" } }
+            }
+        }
+    }
+
     init {
+        ensureDefaultStore()
         scope.launch(Dispatchers.IO) {
             loadExtensions()
             ExtensionInstallReceiver(InstallationListener(), scope).register(context)

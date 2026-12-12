@@ -69,6 +69,10 @@ class SourcePreferences(
 
     val extensionUpdatesCount: Preference<Int> = preferenceStore.getInt("ext_updates_count", 0)
 
+    /** Whether the catalogue the app ships with has been added already; once is enough, even if he removes it. */
+    val defaultExtensionStoreAdded: Preference<Boolean> =
+        preferenceStore.getBoolean("pref_default_extension_store_added", false)
+
     val trustedExtensions: Preference<Set<String>> = preferenceStore.getStringSet(
         Preference.appStateKey("trusted_extensions"),
         emptySet(),
