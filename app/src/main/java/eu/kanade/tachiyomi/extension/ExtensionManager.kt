@@ -24,7 +24,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
@@ -105,7 +104,7 @@ class ExtensionManager(
         if (preferences.defaultExtensionStoreAdded.get()) return
         preferences.defaultExtensionStoreAdded.set(true)
         scope.launch(Dispatchers.IO) {
-            val existing = runCatching { extensionStoreRepository.stores.first() }.getOrDefault(emptyList())
+            val existing = runCatching { extensionStoreRepository.getAll() }.getOrDefault(emptyList())
             if (existing.isEmpty()) {
                 extensionStoreRepository.insert(DEFAULT_EXTENSION_STORE_URL)
                     .onFailure { logcat(LogPriority.ERROR, it) { "Failed to add the default extension store" } }
