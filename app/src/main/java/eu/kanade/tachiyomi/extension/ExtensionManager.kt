@@ -50,11 +50,11 @@ import java.util.Locale
  * signature is trusted, otherwise the user will be prompted with a warning to trust it before being
  * loaded.
  */
-@Inject
-@SingleIn(AppScope::class)
 private const val DEFAULT_EXTENSION_STORE_URL =
     "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.pb"
 
+@Inject
+@SingleIn(AppScope::class)
 class ExtensionManager(
     @AppCoroutineScope private val scope: CoroutineScope,
     private val context: Context,
