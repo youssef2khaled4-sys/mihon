@@ -18,7 +18,11 @@ val DIALECT: TranslationDialect = TranslationDialect.MODERN_STANDARD
  * in reading order. This function is the shape to send when a generative backend is configured, so
  * that adding one needs no other change.
  */
-fun dialoguePrompt(lines: List<Pair<Int, String>>, dialect: TranslationDialect): String {
+fun dialoguePrompt(
+    lines: List<Pair<Int, String>>,
+    dialect: TranslationDialect,
+    instructions: String = "",
+): String {
     val target = when (dialect) {
         TranslationDialect.MODERN_STANDARD -> "العربية الفصحى المبسطة"
         TranslationDialect.EGYPTIAN -> "العربية المصرية العامية"
@@ -34,7 +38,22 @@ fun dialoguePrompt(lines: List<Pair<Int, String>>, dialect: TranslationDialect):
         - أعِد سطرًا واحدًا لكل id بالترتيب وبالشكل: id|النص. لا تزد أو تنقص أو تدمج أي id.
     """.trimIndent()
     val scene = lines.joinToString("\n") { (id, text) -> "$id|$text" }
-    return rules + "\n\nالحوار:\n" + scene
+    return listOf(rules, instructionsBlock(instructions), "الحوار:\n$scene")
+        .filter { it.isNotBlank() }
+        .joinToString("\n\n")
+}
+
+/**
+ * What the reader typed in the sheet, word for word, put above the page's own text. Nothing is
+ * added to it and nothing is interpreted: it is his instruction to the model, not ours.
+ */
+private fun instructionsBlock(instructions: String): String = if (instructions.isBlank()) {
+    ""
+} else {
+    """
+    تعليمات صاحب التطبيق، ودي تتقدّم على أي قاعدة فوق لو اختلفت معاها:
+    ${instructions.trim()}
+    """.trimIndent()
 }
 
 /**
@@ -48,6 +67,7 @@ fun bubblePrompt(
     window: List<Pair<Int, String>>,
     dialect: TranslationDialect,
     previous: String? = null,
+    instructions: String = "",
 ): String {
     val target = when (dialect) {
         TranslationDialect.MODERN_STANDARD -> "العربية الفصحى المبسطة"
@@ -72,5 +92,7 @@ fun bubblePrompt(
         """.trimIndent()
     }
     val scene = window.joinToString("\n") { (id, text) -> "$id|$text" }
-    return listOf(rules, answer, refine, "الحوار:\n$scene").filter { it.isNotBlank() }.joinToString("\n\n")
+    return listOf(rules, instructionsBlock(instructions), answer, refine, "الحوار:\n$scene")
+        .filter { it.isNotBlank() }
+        .joinToString("\n\n")
 }

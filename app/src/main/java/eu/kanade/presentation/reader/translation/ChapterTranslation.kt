@@ -32,7 +32,7 @@ object TranslationStore {
 
     fun imageKey(look: TranslationLook, engine: TranslationEngine): String =
         "$VERSION-${look.font.name}-${look.colour.name}-${look.sizePercent}-${look.letterCase.name}-" +
-            "${look.quality}-${look.fill.name}-${engine.name}"
+            "${look.quality}-${look.fill.name}-${engine.name}" + instructionsKey(look)
 
     private fun dir(context: Context): File = File(context.cacheDir, "translated").apply { mkdirs() }
 
@@ -74,6 +74,14 @@ object TranslationStore {
 }
 
 /**
+ * His own instruction is part of what a page's Arabic is made of, so a change to it must miss the
+ * cache instead of showing text that was made under the old instruction. Nothing is added when the
+ * field is empty, so a reader who never touches it keeps every page he already has.
+ */
+fun instructionsKey(look: TranslationLook): String =
+    if (look.instructions.isBlank()) "" else "-i${look.instructions.trim().hashCode()}"
+
+/**
  * The recognised and translated text of one page, on disk, keyed only by what changes the text: the
  * engine, the reading dial and the source language. The lettering is deliberately not in this key,
  * so changing the font, the colour, the size, the case or the fill redraws the page from here and
@@ -85,7 +93,8 @@ object TranslationTextStore {
     private const val VERSION = 7
 
     fun textKey(look: TranslationLook, engine: TranslationEngine): String =
-        "$VERSION-${engine.name}-${if (look.careful) "careful" else "fast"}-${look.fromLanguage}"
+        "$VERSION-${engine.name}-${if (look.careful) "careful" else "fast"}-${look.fromLanguage}" +
+            instructionsKey(look)
 
     private fun dir(context: Context): File = File(context.cacheDir, "translated-text").apply { mkdirs() }
 

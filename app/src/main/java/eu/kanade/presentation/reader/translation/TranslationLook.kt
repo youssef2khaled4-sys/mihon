@@ -45,6 +45,8 @@ data class TranslationLook(
     val autoPageTurn: Boolean = false,
     val fromLanguage: String = "auto",
     val fill: LetteringFill = LetteringFill.PAPER,
+    /** His own instruction to the model, sent with every page. Empty means nothing is added. */
+    val instructions: String = "",
 ) {
     /** The careful re-read only runs when the dial is at its quality end. */
     val careful: Boolean get() = quality >= 80

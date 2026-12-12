@@ -627,6 +627,9 @@ object PageTranslator {
         // either. It goes to the on-device translator, which sends nothing anywhere.
         var keyFailed = false
         if (engineChoice == TranslationEngine.AI_KEY && !apiKey.isNullOrBlank()) {
+            // His own instruction travels with every request on his key. The free endpoint has no
+            // prompt to carry it, so it is only ever sent to a model.
+            GeminiTranslator.instructions = look.instructions
             onStatus("بترجم بمفتاحك...")
             // One request carries the whole page unless the careful dial is on. A request per
             // balloon is what a per-minute limit on his own key refuses on the first page he

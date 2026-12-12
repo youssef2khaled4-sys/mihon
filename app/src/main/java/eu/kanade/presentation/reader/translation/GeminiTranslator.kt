@@ -53,6 +53,13 @@ object GeminiTranslator {
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
+    /**
+     * What the reader wrote in the sheet as his own instruction to the model, sent with every
+     * request. Empty means the prompts are exactly what they were before the field existed.
+     */
+    @Volatile
+    var instructions: String = ""
+
     suspend fun translate(
         key: String,
         lines: List<Pair<Int, String>>,
@@ -73,9 +80,9 @@ object GeminiTranslator {
                                 if (focus ==
                                     null
                                 ) {
-                                    dialoguePrompt(lines, dialect)
+                                    dialoguePrompt(lines, dialect, instructions)
                                 } else {
-                                    bubblePrompt(focus, lines, dialect, refine)
+                                    bubblePrompt(focus, lines, dialect, refine, instructions)
                                 },
                             ),
                         ),

@@ -26,6 +26,7 @@ object TranslationSettings {
     private const val PREF_FILL_DEFAULTED = "fill_default_paper"
     private const val PREF_CACHE_VERSION = "translation_cache_version"
     private const val PREF_COLOUR_DEFAULTED = "colour_default_original"
+    private const val PREF_INSTRUCTIONS = "instructions"
 
     /**
      * Drops everything an older build cached, once, so a page he already read is translated again
@@ -93,6 +94,7 @@ object TranslationSettings {
             } else {
                 LetteringFill.PAPER
             },
+            instructions = prefs.getString(PREF_INSTRUCTIONS, "").orEmpty(),
         )
     }
 
@@ -108,6 +110,7 @@ object TranslationSettings {
             .putBoolean("auto_page_turn", look.autoPageTurn)
             .putString("from_language", look.fromLanguage)
             .putString("fill", look.fill.name)
+            .putString(PREF_INSTRUCTIONS, look.instructions)
             .putBoolean(PREF_FILL_DEFAULTED, true)
             .putBoolean(PREF_COLOUR_DEFAULTED, true)
             .apply()

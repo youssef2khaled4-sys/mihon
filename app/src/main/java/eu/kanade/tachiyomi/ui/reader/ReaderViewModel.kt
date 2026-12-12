@@ -1425,7 +1425,9 @@ class ReaderViewModel(
             previous.sizePercent != look.sizePercent ||
             previous.letterCase != look.letterCase ||
             previous.fill != look.fill ||
-            previous.careful != look.careful
+            previous.careful != look.careful ||
+            // A changed instruction is a different translation, so the page is asked for again.
+            previous.instructions != look.instructions
         if (!redraw || translatedPages.isEmpty()) return
         translatedPages.clear()
         if (!_translationShown.value) return

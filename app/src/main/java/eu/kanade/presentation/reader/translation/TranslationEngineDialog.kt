@@ -52,12 +52,17 @@ fun TranslationEngineDialog(
     onDismiss: () -> Unit,
 ) {
     var key by remember { mutableStateOf("") }
+    var typed by remember(look.instructions) { mutableStateOf(look.instructions) }
     var status by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            // Text he typed and did not save is kept rather than thrown away with the sheet.
+            if (typed != look.instructions) onLookChange(look.copy(instructions = typed))
+            onDismiss()
+        },
         title = { Text("الترجمة") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -190,6 +195,56 @@ fun TranslationEngineDialog(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
+
+                SectionTitle("تعليماتك للموديل")
+                Text(
+                    "اكتب هنا أي حاجة عايز الموديل يعملها في كل صفحة: كلمة متتترجمش، أو اسم يتكتب بشكل " +
+                        "معين. بتتبعت مع كل طلب زي ما كتبتها.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = {
+                        typed = it
+                        status = null
+                    },
+                    label = { Text("تعليمات الترجمة (اختياري)") },
+                    placeholder = {
+                        Text("مثال: سيب كلمة \"الأخ\" زي ما هي، واكتب الاسم \"شاماس\" بالشكل ده")
+                    },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                )
+                Row {
+                    TextButton(
+                        onClick = {
+                            onLookChange(look.copy(instructions = typed))
+                            status = "اتحفظت التعليمات"
+                        },
+                        enabled = typed != look.instructions,
+                    ) {
+                        Text("حفظ التعليمات")
+                    }
+                    if (look.instructions.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                typed = ""
+                                onLookChange(look.copy(instructions = ""))
+                                status = "اتشالت التعليمات"
+                            },
+                        ) {
+                            Text("مسح")
+                        }
+                    }
+                }
+                Text(
+                    "بتتبعت لموديل مفتاحك. الترجمة الأونلاين المجانية خدمة ترجمة مش موديل، مفيش عندها مكان " +
+                        "للتعليمات، فبتتجاهلها.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
 
                 SectionTitle("الصور")
                 Text("قراءة الصور", style = MaterialTheme.typography.bodyMedium)
