@@ -1358,6 +1358,52 @@ class ReaderViewModel(
                 publish(false)
                 TranslationTrace.add("الفصل خلص: $done/${pages.size} · فشل $failed")
             }
+            // One chapter ahead, never the series: the pages he is about to turn to are translated
+            // while he finishes this one, so they are ready instead of starting from zero.
+            startAheadPass()
+        }
+    }
+
+    private var aheadJob: Job? = null
+    private var aheadChapterUrl: String? = null
+
+    /**
+     * Translates the next chapter's pages in the background and stores them, without moving the
+     * reader. Only ever one chapter ahead, and only when he is already translating this one.
+     */
+    private fun startAheadPass() {
+        if (!autoTranslate || !translationEngineChosen) return
+        val next = state.value.viewerChapters?.nextChapter ?: return
+        val url = next.chapter.url
+        if (aheadChapterUrl == url) return
+        aheadJob?.cancel()
+        aheadChapterUrl = url
+        aheadJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                preload(next)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TranslationTrace.add("الفصل الجاي: مش قادر أحمّله")
+                return@launch
+            }
+            val nextPages = next.pages.orEmpty()
+            if (nextPages.isEmpty()) return@launch
+            TranslationTrace.add("الفصل الجاي: بدأت ${nextPages.size} صفحة")
+            for (page in nextPages) {
+                if (!autoTranslate) break
+                ensureActive()
+                page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
+                if (page.status != Page.State.Ready) continue
+                translateAndRender(
+                    page = page,
+                    onStatus = {},
+                    apiKey = autoTranslationKey,
+                    engine = autoTranslationEngine,
+                    batch = true,
+                    chapterUrl = url,
+                )
+            }
         }
     }
 

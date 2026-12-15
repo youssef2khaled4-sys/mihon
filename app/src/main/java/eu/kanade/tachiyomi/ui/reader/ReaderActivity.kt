@@ -413,6 +413,16 @@ class ReaderActivity : BaseActivity() {
                     )
                 }
 
+                // Auto page-turn is re-armed for every page that lands with Arabic on it, and for
+                // every page change: one turn per page, not one turn per session.
+                LaunchedEffect(translationShown, state.currentPage, viewModel.look.autoPageTurn) {
+                    if (translationShown && viewModel.look.autoPageTurn) {
+                        scheduleAutoTurn()
+                    } else {
+                        cancelAutoTurn()
+                    }
+                }
+
                 if (flashOnPageChange) {
                     DisplayRefreshHost(hostState = displayRefreshHost)
                 }
