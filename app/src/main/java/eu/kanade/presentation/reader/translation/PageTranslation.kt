@@ -447,6 +447,24 @@ object PageTranslator {
         RecognizerRun(language, tiles.sumOf { scriptScore(language, it.text) }, tiles)
     }
 
+    /**
+     * Whether a translated line is the reader's own instruction come back as an answer. Letters and
+     * punctuation are dropped first, so a model that reflowed it or added a comma is still caught.
+     */
+    private fun isInstructionEcho(text: String, instruction: String): Boolean {
+        val wanted = instructionLetters(instruction)
+        if (wanted.length < 12) return false
+        val got = instructionLetters(text)
+        if (got.length < 12) return false
+        if (got.contains(wanted) || wanted.contains(got)) return true
+        // The model repeated only its opening: a long shared start is the same sentence.
+        val probe = minOf(wanted.length, 24)
+        return got.length >= probe && wanted.startsWith(got.take(probe))
+    }
+
+    private fun instructionLetters(text: String): String =
+        text.filter { it.isLetterOrDigit() }.lowercase()
+
     private suspend fun runPage(
         bitmap: Bitmap,
         onStatus: (String) -> Unit = {},
@@ -724,7 +742,10 @@ object PageTranslator {
         val guardFlagged = ArrayList<Int>()
         for ((index, unit) in units.withIndex()) {
             val arabic = finished[index]
-            if (arabic.isNullOrBlank()) {
+            // A model that answers with the reader's own instruction instead of the line would have
+            // it drawn inside a balloon as if it were dialogue. It is never page content.
+            if (arabic.isNullOrBlank() || isInstructionEcho(arabic, look.instructions)) {
+                if (!arabic.isNullOrBlank()) TranslationTrace.add("شلت سطر كان بيردد تعليماتك")
                 failures += "«${names.show(unit.text).take(28)}»"
                 continue
             }

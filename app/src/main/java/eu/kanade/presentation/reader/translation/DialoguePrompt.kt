@@ -51,7 +51,8 @@ private fun instructionsBlock(instructions: String): String = if (instructions.i
     ""
 } else {
     """
-    تعليمات صاحب التطبيق، ودي تتقدّم على أي قاعدة فوق لو اختلفت معاها:
+    تعليمات صاحب التطبيق، ودي تتقدّم على أي قاعدة فوق لو اختلفت معاها.
+    دي تعليمات لنفسك كمترجم، مش جزء من الحوار: متترجمهاش ومتكتبهاش في أي سطر من الرد.
     ${instructions.trim()}
     """.trimIndent()
 }
