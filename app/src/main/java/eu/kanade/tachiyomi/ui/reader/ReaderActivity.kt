@@ -348,8 +348,37 @@ class ReaderActivity : BaseActivity() {
                     )
                 }
 
+                // The pill hides itself after a few quiet seconds and comes back on any touch. It
+                // stays while something is actually running: a translation, a correction, or the
+                // settings sheet.
+                var pillVisible by remember { mutableStateOf(true) }
+                val pillBusy = translationStatus != null || correctingWords || showTranslationSettings
+                LaunchedEffect(pillVisible, pillBusy, state.currentPage) {
+                    if (!pillVisible || pillBusy) return@LaunchedEffect
+                    delay(3000)
+                    pillVisible = false
+                }
+                if (!pillVisible) {
+                    // Presses are only watched here, never consumed, so the page keeps its own taps.
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.changes.any { it.pressed }) {
+                                            pillVisible = true
+                                            break
+                                        }
+                                    }
+                                }
+                            },
+                    )
+                }
+
                 AnimatedVisibility(
-                    visible = !state.menuVisible,
+                    visible = !state.menuVisible && pillVisible,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier

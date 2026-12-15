@@ -52,7 +52,15 @@ fun TranslationEngineDialog(
     onDismiss: () -> Unit,
 ) {
     var key by remember { mutableStateOf("") }
-    var typed by remember(look.instructions) { mutableStateOf(look.instructions) }
+    // The sheet keeps its own copy of what is chosen, so a tap, a drag or a switch shows its own
+    // result immediately instead of waiting for the screen behind it to recompose.
+    var sheet by remember { mutableStateOf(look) }
+    val update: (TranslationLook) -> Unit = {
+        sheet = it
+        onLookChange(it)
+    }
+    var autoNextOn by remember { mutableStateOf(autoNext) }
+    var typed by remember(sheet.instructions) { mutableStateOf(sheet.instructions) }
     var status by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -60,7 +68,7 @@ fun TranslationEngineDialog(
     AlertDialog(
         onDismissRequest = {
             // Text he typed and did not save is kept rather than thrown away with the sheet.
-            if (typed != look.instructions) onLookChange(look.copy(instructions = typed))
+            if (typed != sheet.instructions) update(sheet.copy(instructions = typed))
             onDismiss()
         },
         title = { Text("الترجمة") },
@@ -71,13 +79,13 @@ fun TranslationEngineDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("من", style = MaterialTheme.typography.labelSmall)
                         Text(
-                            if (look.fromLanguage == "auto") "اكتشاف اللغة" else look.fromLanguage,
+                            if (sheet.fromLanguage == "auto") "اكتشاف اللغة" else sheet.fromLanguage,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
                     TextButton(
                         onClick = {
-                            onLookChange(look.copy(fromLanguage = if (look.fromLanguage == "auto") "en" else "auto"))
+                            update(sheet.copy(fromLanguage = if (sheet.fromLanguage == "auto") "en" else "auto"))
                         },
                     ) {
                         Text("⇄")
@@ -221,18 +229,18 @@ fun TranslationEngineDialog(
                 Row {
                     TextButton(
                         onClick = {
-                            onLookChange(look.copy(instructions = typed))
+                            update(sheet.copy(instructions = typed))
                             status = "اتحفظت التعليمات"
                         },
-                        enabled = typed != look.instructions,
+                        enabled = typed != sheet.instructions,
                     ) {
                         Text("حفظ التعليمات")
                     }
-                    if (look.instructions.isNotBlank()) {
+                    if (sheet.instructions.isNotBlank()) {
                         TextButton(
                             onClick = {
                                 typed = ""
-                                onLookChange(look.copy(instructions = ""))
+                                update(sheet.copy(instructions = ""))
                                 status = "اتشالت التعليمات"
                             },
                         ) {
@@ -254,8 +262,8 @@ fun TranslationEngineDialog(
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("سريع", style = MaterialTheme.typography.labelSmall)
                     Slider(
-                        value = look.quality.toFloat(),
-                        onValueChange = { onLookChange(look.copy(quality = it.toInt())) },
+                        value = sheet.quality.toFloat(),
+                        onValueChange = { update(sheet.copy(quality = it.toInt())) },
                         valueRange = 0f..100f,
                         enabled = dialWorks,
                         modifier = Modifier
@@ -265,7 +273,7 @@ fun TranslationEngineDialog(
                     Text("إتقان", style = MaterialTheme.typography.labelSmall)
                 }
                 Text(
-                    text = qualityName(look.quality),
+                    text = qualityName(sheet.quality),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
@@ -281,56 +289,56 @@ fun TranslationEngineDialog(
 
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("خط الترجمة", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Text(look.font.label, style = MaterialTheme.typography.bodySmall)
+                    Text(sheet.font.label, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     LetteringFont.entries.forEach { option ->
                         Choice(
                             label = option.label,
-                            selected = look.font == option,
+                            selected = sheet.font == option,
                             modifier = Modifier.weight(1f),
-                            onClick = { onLookChange(look.copy(font = option)) },
+                            onClick = { update(sheet.copy(font = option)) },
                         )
                     }
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("لون الترجمة", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Text(look.colour.label, style = MaterialTheme.typography.bodySmall)
+                    Text(sheet.colour.label, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     LetteringColour.entries.forEach { option ->
                         Choice(
                             label = option.label,
-                            selected = look.colour == option,
+                            selected = sheet.colour == option,
                             modifier = Modifier.weight(1f),
-                            onClick = { onLookChange(look.copy(colour = option)) },
+                            onClick = { update(sheet.copy(colour = option)) },
                         )
                     }
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("خلفية الترجمة", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Text(look.fill.label, style = MaterialTheme.typography.bodySmall)
+                    Text(sheet.fill.label, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     LetteringFill.entries.forEach { option ->
                         Choice(
                             label = option.label,
-                            selected = look.fill == option,
+                            selected = sheet.fill == option,
                             modifier = Modifier.weight(1f),
-                            onClick = { onLookChange(look.copy(fill = option)) },
+                            onClick = { update(sheet.copy(fill = option)) },
                         )
                     }
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("حجم الترجمة", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Text("${look.sizePercent}%", style = MaterialTheme.typography.bodyMedium)
+                    Text("${sheet.sizePercent}%", style = MaterialTheme.typography.bodyMedium)
                 }
                 Slider(
-                    value = look.sizePercent.toFloat(),
-                    onValueChange = { onLookChange(look.copy(sizePercent = it.toInt())) },
+                    value = sheet.sizePercent.toFloat(),
+                    onValueChange = { update(sheet.copy(sizePercent = it.toInt())) },
                     valueRange = 60f..130f,
                 )
                 Text(
@@ -348,9 +356,9 @@ fun TranslationEngineDialog(
                     LetterCase.entries.forEach { option ->
                         Choice(
                             label = option.label,
-                            selected = look.letterCase == option,
+                            selected = sheet.letterCase == option,
                             modifier = Modifier.weight(1f),
-                            onClick = { onLookChange(look.copy(letterCase = option)) },
+                            onClick = { update(sheet.copy(letterCase = option)) },
                         )
                     }
                 }
@@ -358,20 +366,23 @@ fun TranslationEngineDialog(
                 SwitchRow(
                     title = "اعرض الصور قبل ما تترجم",
                     body = "لو قافل، الصورة بتفضل مغبشة لحد ما ترجمتها تجهز.",
-                    checked = look.showBeforeTranslation,
-                    onChange = { onLookChange(look.copy(showBeforeTranslation = it)) },
+                    checked = sheet.showBeforeTranslation,
+                    onChange = { update(sheet.copy(showBeforeTranslation = it)) },
                 )
                 SwitchRow(
                     title = "ترجمة الصفحات اللي بعدها تلقائيًا",
                     body = "لما تنتقل لصفحة جديدة بتترجم لوحدها، من غير ما تدوس ترجمة.",
-                    checked = autoNext,
-                    onChange = onAutoNextChange,
+                    checked = autoNextOn,
+                    onChange = {
+                        autoNextOn = it
+                        onAutoNextChange(it)
+                    },
                 )
                 SwitchRow(
                     title = "تقليب الصفحات تلقائيًا",
                     body = "بينقل للصفحة اللي بعدها لوحده بعد ما ترجمتها تجهز، وبيقف لو لمست الشاشة.",
-                    checked = look.autoPageTurn,
-                    onChange = { onLookChange(look.copy(autoPageTurn = it)) },
+                    checked = sheet.autoPageTurn,
+                    onChange = { update(sheet.copy(autoPageTurn = it)) },
                 )
             }
         },
