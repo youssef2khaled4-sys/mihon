@@ -12,6 +12,7 @@ import eu.kanade.presentation.components.TabbedScreen
 import eu.kanade.tachiyomi.ui.browse.extension.ExtensionsViewModel
 import eu.kanade.tachiyomi.ui.browse.extension.extensionsTab
 import eu.kanade.tachiyomi.ui.browse.migration.sources.migrateSourceTab
+import eu.kanade.tachiyomi.ui.browse.similar.similarTab
 import eu.kanade.tachiyomi.ui.browse.source.sourcesTab
 import eu.kanade.tachiyomi.ui.home.TopLevelRoute
 import eu.kanade.tachiyomi.ui.main.MainActivity
@@ -30,6 +31,7 @@ fun BrowseTab() {
 
     val tabs = listOf(
         sourcesTab(),
+        similarTab(),
         extensionsTab(extensionsViewModel),
         migrateSourceTab(),
     )

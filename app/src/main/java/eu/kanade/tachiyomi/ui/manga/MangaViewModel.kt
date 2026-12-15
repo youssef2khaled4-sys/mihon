@@ -38,6 +38,7 @@ import eu.kanade.domain.track.model.AutoTrackState
 import eu.kanade.domain.track.service.TrackPreferences
 import eu.kanade.presentation.manga.DownloadAction
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
+import eu.kanade.presentation.manga.components.SimilarState
 import eu.kanade.presentation.util.formattedMessage
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadCache
@@ -47,6 +48,7 @@ import eu.kanade.tachiyomi.data.track.EnhancedTracker
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
+import eu.kanade.tachiyomi.ui.browse.similar.SimilarTitles
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.util.chapter.getNextUnread
 import eu.kanade.tachiyomi.util.removeCovers
@@ -144,6 +146,7 @@ class MangaViewModel(
     private val sourceManager: SourceManager,
     private val refreshTracks: RefreshTracks,
     private val coverCache: CoverCache,
+    private val similarTitles: SimilarTitles,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -156,6 +159,42 @@ class MangaViewModel(
     }
 
     val snackbarHostState: SnackbarHostState = SnackbarHostState()
+
+    private val _similar = MutableStateFlow(SimilarState())
+    val similar: StateFlow<SimilarState> = _similar
+    private var similarStarted = false
+
+    /**
+     * Titles that share a genre with this one, from the sources that publish genres. Started once
+     * when the series page opens, so scrolling the page never repeats the search.
+     */
+    fun loadSimilar() {
+        if (similarStarted) return
+        similarStarted = true
+        viewModelScope.launch {
+            val manga = (state.value as? State.Success)?.manga ?: return@launch
+            val genres = manga.genre.orEmpty()
+            if (genres.isEmpty()) return@launch
+            _similar.value = SimilarState(loading = true)
+            val outcome = try {
+                similarTitles.byGenres(
+                    genres = genres,
+                    exclude = setOf("${manga.source}|${manga.url}"),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            _similar.value = when {
+                outcome == null -> SimilarState(note = "مش قادر أدوّر على حاجة شبهه دلوقتي")
+                outcome.sourcesWithGenres == 0 ->
+                    SimilarState(note = "مفيش مصدر عندك بيعلن تصنيفات، فمفيش حاجة أدوّر بيها")
+                outcome.items.isEmpty() -> SimilarState(note = "ملقيتش حاجة شبهه دلوقتي")
+                else -> SimilarState(items = outcome.items)
+            }
+        }
+    }
 
     private val successState: State.Success?
         get() = state.value as? State.Success

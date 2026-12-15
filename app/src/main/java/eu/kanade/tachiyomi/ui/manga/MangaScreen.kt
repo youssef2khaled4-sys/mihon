@@ -82,6 +82,10 @@ fun MangaScreen(
         }
 
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val similar by viewModel.similar.collectAsStateWithLifecycle()
+
+    // The series page is open: find what else carries its genres, once.
+    LaunchedEffect(mangaId) { viewModel.loadSimilar() }
 
     if (state is MangaViewModel.State.Loading) {
         LoadingScreen()
@@ -154,6 +158,8 @@ fun MangaScreen(
         onRefresh = viewModel::fetchAllFromSource,
         onContinueReading = { continueReading(context, viewModel.getNextUnreadChapter()) },
         onSearch = { query, global -> performSearch(navigator, resultEventBus, query, global) },
+        similar = similar,
+        onSimilarClicked = { navigator.push(MangaRoute(it.id)) },
         onCoverClicked = viewModel::showCoverDialog,
         onShareClicked = { shareManga(context, viewModel.manga, viewModel.source) }.takeIf { isHttpSource },
         onDownloadActionClicked = viewModel::runDownloadAction.takeIf { !successState.source.isLocalOrStub() },

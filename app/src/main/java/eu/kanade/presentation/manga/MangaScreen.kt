@@ -55,6 +55,8 @@ import eu.kanade.presentation.manga.components.MangaChapterListItem
 import eu.kanade.presentation.manga.components.MangaInfoBox
 import eu.kanade.presentation.manga.components.MangaToolbar
 import eu.kanade.presentation.manga.components.MissingChapterCountListItem
+import eu.kanade.presentation.manga.components.SimilarState
+import eu.kanade.presentation.manga.components.SimilarTitlesRow
 import eu.kanade.presentation.util.formatChapterNumber
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.source.getNameForMangaInfo
@@ -101,6 +103,9 @@ fun MangaScreen(
     onRefresh: () -> Unit,
     onContinueReading: () -> Unit,
     onSearch: (query: String, global: Boolean) -> Unit,
+    // Titles that share a genre with this one
+    similar: SimilarState,
+    onSimilarClicked: (Manga) -> Unit,
 
     // For cover dialog
     onCoverClicked: () -> Unit,
@@ -155,6 +160,8 @@ fun MangaScreen(
             onRefresh = onRefresh,
             onContinueReading = onContinueReading,
             onSearch = onSearch,
+            similar = similar,
+            onSimilarClicked = onSimilarClicked,
             onCoverClicked = onCoverClicked,
             onShareClicked = onShareClicked,
             onDownloadActionClicked = onDownloadActionClicked,
@@ -192,6 +199,8 @@ fun MangaScreen(
             onRefresh = onRefresh,
             onContinueReading = onContinueReading,
             onSearch = onSearch,
+            similar = similar,
+            onSimilarClicked = onSimilarClicked,
             onCoverClicked = onCoverClicked,
             onShareClicked = onShareClicked,
             onDownloadActionClicked = onDownloadActionClicked,
@@ -235,6 +244,9 @@ private fun MangaScreenSmallImpl(
     onRefresh: () -> Unit,
     onContinueReading: () -> Unit,
     onSearch: (query: String, global: Boolean) -> Unit,
+    // Titles that share a genre with this one
+    similar: SimilarState,
+    onSimilarClicked: (Manga) -> Unit,
 
     // For cover dialog
     onCoverClicked: () -> Unit,
@@ -415,6 +427,13 @@ private fun MangaScreenSmallImpl(
                     }
 
                     item(
+                        key = MangaScreenItem.SIMILAR,
+                        contentType = MangaScreenItem.SIMILAR,
+                    ) {
+                        SimilarTitlesRow(state = similar, onOpen = onSimilarClicked)
+                    }
+
+                    item(
                         key = MangaScreenItem.CHAPTER_HEADER,
                         contentType = MangaScreenItem.CHAPTER_HEADER,
                     ) {
@@ -468,6 +487,9 @@ fun MangaScreenLargeImpl(
     onRefresh: () -> Unit,
     onContinueReading: () -> Unit,
     onSearch: (query: String, global: Boolean) -> Unit,
+    // Titles that share a genre with this one
+    similar: SimilarState,
+    onSimilarClicked: (Manga) -> Unit,
 
     // For cover dialog
     onCoverClicked: () -> Unit,
@@ -640,6 +662,13 @@ fun MangaScreenLargeImpl(
                                 bottom = contentPadding.calculateBottomPadding(),
                             ),
                         ) {
+                            item(
+                                key = MangaScreenItem.SIMILAR,
+                                contentType = MangaScreenItem.SIMILAR,
+                            ) {
+                                SimilarTitlesRow(state = similar, onOpen = onSimilarClicked)
+                            }
+
                             item(
                                 key = MangaScreenItem.CHAPTER_HEADER,
                                 contentType = MangaScreenItem.CHAPTER_HEADER,
