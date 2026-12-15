@@ -172,10 +172,18 @@ class MangaViewModel(
         if (similarStarted) return
         similarStarted = true
         viewModelScope.launch {
-            val manga = (state.value as? State.Success)?.manga ?: return@launch
-            val genres = manga.genre.orEmpty()
-            if (genres.isEmpty()) return@launch
+            // The row is on screen before the series is loaded, so the search waits for the series
+            // instead of reading a Loading state and quietly doing nothing.
             _similar.value = SimilarState(loading = true)
+            val success = state.filterIsInstance<State.Success>().first()
+            val manga = success.manga
+            val genres = manga.genre.orEmpty().filter { it.isNotBlank() }
+            if (genres.isEmpty()) {
+                _similar.value = SimilarState(
+                    note = "المصدر مش عامل تصنيفات للسلسلة دي، فمفيش حاجة أدوّر بيها",
+                )
+                return@launch
+            }
             val outcome = try {
                 similarTitles.byGenres(
                     genres = genres,
@@ -188,9 +196,12 @@ class MangaViewModel(
             }
             _similar.value = when {
                 outcome == null -> SimilarState(note = "مش قادر أدوّر على حاجة شبهه دلوقتي")
-                outcome.sourcesWithGenres == 0 ->
-                    SimilarState(note = "مفيش مصدر عندك بيعلن تصنيفات، فمفيش حاجة أدوّر بيها")
-                outcome.items.isEmpty() -> SimilarState(note = "ملقيتش حاجة شبهه دلوقتي")
+                outcome.sourcesWithGenres == 0 -> SimilarState(
+                    note = "مفيش مصدر عندك بيعلن تصنيفات، فمفيش حاجة أدوّر بيها",
+                )
+                outcome.items.isEmpty() -> SimilarState(
+                    note = "دورت بالتصنيف ده في ${outcome.sourcesWithGenres} مصدر ومفيش نتايج جديدة",
+                )
                 else -> SimilarState(items = outcome.items)
             }
         }

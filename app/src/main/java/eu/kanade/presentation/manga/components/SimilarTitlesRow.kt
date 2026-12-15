@@ -32,7 +32,8 @@ data class SimilarState(
 
 /**
  * Titles that share a genre with the one on screen, found through the genres the installed sources
- * publish themselves. Nothing is shown when there is nothing to show and nothing to explain.
+ * publish themselves. The row is always on the page: when it has nothing it says why, so "no
+ * results" and "not working" can be told apart.
  */
 @Composable
 fun SimilarTitlesRow(
@@ -40,8 +41,6 @@ fun SimilarTitlesRow(
     onOpen: (Manga) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (state.items.isEmpty() && !state.loading && state.note == null) return
-
     Column(modifier = modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
         Text(
             text = "زي ده",
@@ -60,13 +59,11 @@ fun SimilarTitlesRow(
                 }
             }
             state.items.isEmpty() -> {
-                state.note?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
+                Text(
+                    text = state.note ?: "لسه بدوّر...",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
             else -> {
                 LazyRow(
