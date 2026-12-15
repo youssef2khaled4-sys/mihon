@@ -378,6 +378,7 @@ class ReaderViewModel(
     val chapterPass = _chapterPass.asStateFlow()
 
     private var chapterPassJob: Job? = null
+    private var pageTranslationJob: Job? = null
 
     init {
         // To save state
@@ -1501,9 +1502,15 @@ class ReaderViewModel(
     fun translatePage(apiKey: String? = null, engine: TranslationEngine = TranslationEngine.ONLINE) {
         autoTranslationKey = apiKey
         autoTranslationEngine = engine
+        // One page is translated at a time: a second tap while the first is running must not start
+        // the page over from the beginning.
+        if (pageTranslationJob?.isActive == true) {
+            eventChannel.trySend(Event.PageTranslationStatus("الترجمة شغالة خلاص..."))
+            return
+        }
         val current = state.value
         val page = current.viewerChapters?.currChapter?.pages?.getOrNull(current.currentPage - 1)
-        viewModelScope.launch {
+        pageTranslationJob = viewModelScope.launch {
             closeDialog()
             if (page == null) {
                 eventChannel.send(Event.PageTranslation("مفيش صفحة حالية"))

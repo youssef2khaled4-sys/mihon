@@ -186,6 +186,12 @@ class ReaderActivity : BaseActivity() {
     private var translationRetryable by mutableStateOf(false)
     private var showTranslationSettings by mutableStateOf(false)
 
+    /**
+     * Set when he closes the progress dialog himself. The statuses of the run already going keep
+     * arriving, and they must not push the dialog back up in his face or start anything again.
+     */
+    private var translationDialogClosed by mutableStateOf(false)
+
     /** Whether the next tap on a translated balloon picks a word to correct. */
     private var correctingWords by mutableStateOf(false)
     private var translationHasKey by mutableStateOf(false)
@@ -532,7 +538,7 @@ class ReaderActivity : BaseActivity() {
                     )
                 }
 
-                if (translationStatus != null || translationError != null) {
+                if (!translationDialogClosed && (translationStatus != null || translationError != null)) {
                     PageTranslationDialog(
                         status = translationStatus,
                         error = translationError,
@@ -541,12 +547,15 @@ class ReaderActivity : BaseActivity() {
                                 translationError = null
                                 translationStatus = null
                                 translationRetryable = false
+                                translationDialogClosed = false
                                 translateWithKey()
                             }
                         } else {
                             null
                         },
                         onDismiss = {
+                            // Closing the dialog closes nothing else: the pass keeps its state.
+                            translationDialogClosed = true
                             translationError = null
                             translationStatus = null
                             translationRetryable = false
@@ -1094,6 +1103,8 @@ class ReaderActivity : BaseActivity() {
     }
 
     private fun translateWithKey() {
+        // A new run is the only thing that may bring the progress dialog back.
+        translationDialogClosed = false
         viewModel.translatePage(TranslationKeyStore.loadKey(this), translationEngine)
     }
 

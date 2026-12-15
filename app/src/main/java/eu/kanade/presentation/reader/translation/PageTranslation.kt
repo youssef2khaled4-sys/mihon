@@ -23,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
@@ -1669,6 +1670,9 @@ fun PageTranslationDialog(
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
+        // A tap beside the dialog is a tap meant for the page, not a way to close this: the pass
+        // behind it is still running and the dialog says what it is doing.
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("تمام") }
