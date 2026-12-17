@@ -540,13 +540,24 @@ class ReaderActivity : BaseActivity() {
                                 TranslationEngine.AI_KEY,
                             )
                         },
-                        onRemove = { index ->
+                        onRemoveKey = { index ->
                             TranslationKeyStore.removeKey(this@ReaderActivity, index)
                             translationKeys = TranslationKeyStore.loadKeys(this@ReaderActivity)
                             translationActiveKey = TranslationKeyStore.activeIndex(this@ReaderActivity)
                             GeminiTranslator.keys = translationKeys
                             GeminiTranslator.activeKey = translationActiveKey
                             translationHasKey = translationKeys.isNotEmpty()
+                            viewModel.setTranslationDefaults(
+                                TranslationKeyStore.loadKey(this@ReaderActivity),
+                                translationEngine,
+                            )
+                        },
+                        onUseKey = { index ->
+                            // He picks the key himself. The app only moves on its own when a key is
+                            // broken, never to get past a project's limit.
+                            TranslationKeyStore.setActiveIndex(this@ReaderActivity, index)
+                            translationActiveKey = index
+                            GeminiTranslator.activeKey = index
                             viewModel.setTranslationDefaults(
                                 TranslationKeyStore.loadKey(this@ReaderActivity),
                                 translationEngine,

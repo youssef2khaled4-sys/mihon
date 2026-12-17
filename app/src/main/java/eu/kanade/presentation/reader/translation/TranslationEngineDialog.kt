@@ -46,6 +46,7 @@ fun TranslationEngineDialog(
     onEngineChange: (TranslationEngine) -> Unit,
     onSave: (String) -> Unit,
     onRemoveKey: (Int) -> Unit,
+    onUseKey: (Int) -> Unit,
     onTest: suspend (String) -> String?,
     onAutoNextChange: (Boolean) -> Unit,
     autoNext: Boolean,
@@ -153,6 +154,13 @@ fun TranslationEngineDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(top = 8.dp),
                         )
+                        Text(
+                            text = "لما مفتاح يوصل لحد الطلبات، التطبيق بيستنى ويعيد عليه لوحده. لو فضل " +
+                                "رافض، بدّل مفتاح من القائمة. التبديل لوحده بيحصل بس لما المفتاح يبقى غلط أو " +
+                                "ملوش صلاحية أو الموديل مش عنده.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                         keys.forEachIndexed { index, stored ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -169,6 +177,16 @@ fun TranslationEngineDialog(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
+                                    }
+                                }
+                                if (index != activeKey) {
+                                    TextButton(
+                                        onClick = {
+                                            onUseKey(index)
+                                            status = "بقى بيستخدم مفتاح ${index + 1}"
+                                        },
+                                    ) {
+                                        Text("استخدمه")
                                     }
                                 }
                                 TextButton(

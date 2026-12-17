@@ -112,8 +112,8 @@ object GeminiTranslator {
                     .put("maxOutputTokens", 8192),
             )
         }
-        // His keys in his order, starting from the one in use. A key that is refused on its limit,
-        // its validity or its models hands the same request to the next one.
+        // His keys in his order, starting from the one in use. A key that is broken is skipped for
+        // the next one; a key that is merely at its limit is not.
         val ring = if (keys.size > 1) keys else listOf(key)
         val start = activeKey.coerceIn(0, ring.size - 1)
         var lastError: String? = null
@@ -130,12 +130,14 @@ object GeminiTranslator {
                 return@withContext attempt
             }
             lastError = why
-            if (!isKeyProblem(why)) return@withContext attempt
-            if (ring.size > 1) TranslationTrace.add("مفتاح ${index + 1} رفض، بجرّب اللي بعده")
+            // Only a broken key hands the request to the next one. A limit is waited out on the
+            // same key, by the quiet retries inside the call, and then reported to him.
+            if (!isBrokenKey(why)) return@withContext attempt
+            if (ring.size > 1) TranslationTrace.add("مفتاح ${index + 1} بايظ، بجرّب اللي بعده")
         }
         Outcome(
             null,
-            if (ring.size > 1) "كل المفاتيح رفضت دلوقتي. (${lastError ?: ""})" else lastError,
+            if (ring.size > 1) "كل المفاتيح بايظة. (${lastError ?: ""})" else lastError,
         )
     }
 
@@ -168,19 +170,33 @@ object GeminiTranslator {
         }
     }
 
-    /** Whether another key could do better: a limit, a refused key, or a model it does not have. */
-    private fun isKeyProblem(error: String): Boolean {
+    /**
+     * Whether the key itself is broken: refused, revoked, not allowed the service, or without the
+     * model. That is what another key can fix.
+     *
+     * A limit is deliberately not in this list. Gemini's limits are per project, and stepping to
+     * another key to get more than the documented allowance is working around them, so a limited key
+     * keeps waiting and retrying itself and the reader is the one who changes keys.
+     */
+    private fun isBrokenKey(error: String): Boolean {
+        return "المفتاح غلط" in error ||
+            "المفتاح مرفوض" in error ||
+            "مش مسموح" in error ||
+            "مش متاح للمفتاح" in error ||
+            "مش مفعّلة" in error ||
+            "API_KEY_INVALID" in error ||
+            "PERMISSION_DENIED" in error ||
+            "SERVICE_DISABLED" in error
+    }
+
+    /** The provider asking for a moment, which is waited out on the same key. */
+    fun isQuotaError(error: String): Boolean {
         val lower = error.lowercase()
         return "429" in lower ||
             "quota" in lower ||
             "resource_exhausted" in lower ||
             "حد الطلبات" in error ||
-            "الحد المسموح" in error ||
-            "المفتاح غلط" in error ||
-            "المفتاح مرفوض" in error ||
-            "مش مسموح" in error ||
-            "مش متاح للمفتاح" in error ||
-            "مش مفعّلة" in error
+            "الحد المسموح" in error
     }
 
     /** What the key offers, as (id, displayName) pairs, and the reason when it offers nothing. */
