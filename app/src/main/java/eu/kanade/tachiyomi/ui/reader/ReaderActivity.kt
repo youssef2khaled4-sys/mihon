@@ -202,6 +202,7 @@ class ReaderActivity : BaseActivity() {
     private var traceVisible by mutableStateOf(false)
     private var translationEngine by mutableStateOf(TranslationEngine.ONLINE)
     private var translationAutoNext by mutableStateOf(true)
+    private var translationFreeFallback by mutableStateOf(false)
     private var autoTurnJob: Job? = null
 
     private val autoTurnDelayMs = 2500L
@@ -272,6 +273,7 @@ class ReaderActivity : BaseActivity() {
             TranslationSettings.engine(this)
         }
         translationAutoNext = TranslationSettings.autoNext(this)
+        translationFreeFallback = TranslationSettings.freeFallback(this)
         GeminiTranslator.model = TranslationSettings.geminiModel(this)
         viewModel.autoTranslate = translationAutoNext
         viewModel.look = TranslationSettings.look(this)
@@ -510,6 +512,11 @@ class ReaderActivity : BaseActivity() {
                         keys = translationKeys,
                         activeKey = translationActiveKey,
                         autoNext = translationAutoNext,
+                        freeFallback = translationFreeFallback,
+                        onFreeFallbackChange = {
+                            TranslationSettings.setFreeFallback(this@ReaderActivity, it)
+                            translationFreeFallback = it
+                        },
                         look = viewModel.look,
                         onLookChange = {
                             TranslationSettings.setLook(this@ReaderActivity, it)

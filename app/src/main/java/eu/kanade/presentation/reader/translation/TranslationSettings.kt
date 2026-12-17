@@ -16,7 +16,7 @@ enum class TranslationEngine(val label: String) {
 
 /** Which engine the reader uses. Not a secret, so it lives in plain preferences. */
 object TranslationSettings {
-    private const val CACHE_VERSION = 8
+    private const val CACHE_VERSION = 9
 
     private const val PREFS = "translation_engine"
     private const val PREF_ENGINE = "engine"
@@ -27,6 +27,7 @@ object TranslationSettings {
     private const val PREF_CACHE_VERSION = "translation_cache_version"
     private const val PREF_COLOUR_DEFAULTED = "colour_default_original"
     private const val PREF_INSTRUCTIONS = "instructions"
+    private const val PREF_FREE_FALLBACK = "free_fallback"
 
     /**
      * Drops everything an older build cached, once, so a page he already read is translated again
@@ -113,6 +114,21 @@ object TranslationSettings {
             .putString(PREF_INSTRUCTIONS, look.instructions)
             .putBoolean(PREF_FILL_DEFAULTED, true)
             .putBoolean(PREF_COLOUR_DEFAULTED, true)
+            .apply()
+    }
+
+    /**
+     * Whether a page his key cannot translate goes on with the free Google translator instead of
+     * stopping on the on-device one. Off by default: it is the free endpoint, the text leaves the
+     * device and the quality is lower, so he turns it on himself.
+     */
+    fun freeFallback(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_FREE_FALLBACK, false)
+
+    fun setFreeFallback(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREF_FREE_FALLBACK, on)
             .apply()
     }
 

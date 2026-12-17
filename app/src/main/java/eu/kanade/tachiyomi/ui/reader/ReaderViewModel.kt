@@ -1842,7 +1842,15 @@ class ReaderViewModel(
                 WordCorrections.init(context)
                 NameTransliteration.init(context)
                 val result = runCatching {
-                    PageTranslator.translate(bitmap, onStatus, apiKey, engine, look, batch = batch)
+                    PageTranslator.translate(
+                        bitmap,
+                        onStatus,
+                        apiKey,
+                        engine,
+                        look,
+                        batch = batch,
+                        freeFallback = TranslationSettings.freeFallback(context),
+                    )
                 }
                     .getOrElse { e ->
                         return TranslationOutcome.Failed(

@@ -250,7 +250,8 @@ object PageTranslator {
         engine: TranslationEngine = TranslationEngine.ONLINE,
         look: TranslationLook = TranslationLook(),
         batch: Boolean = false,
-    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine, look, batch).result
+        freeFallback: Boolean = false,
+    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine, look, batch, freeFallback).result
 
     /**
      * The page as JSON: the page size, every recogniser's raw block, line and word rects with their
@@ -473,6 +474,7 @@ object PageTranslator {
         engineChoice: TranslationEngine = TranslationEngine.ONLINE,
         look: TranslationLook = TranslationLook(),
         batch: Boolean = false,
+        freeFallback: Boolean = false,
     ): Run {
         val width = bitmap.width.coerceAtLeast(1)
         val height = bitmap.height.coerceAtLeast(1)
@@ -669,7 +671,7 @@ object PageTranslator {
                 engine = "gemini"
             } else {
                 val quota = failures.any { TranslationStore.isRateLimited(it) }
-                if (quota && batch) {
+                if (quota && batch && !freeFallback) {
                     // The background pass waits a limit out and comes back to this page. Caching an
                     // on-device page in the meantime would keep the weaker text for good.
                     return Run(
@@ -687,10 +689,16 @@ object PageTranslator {
                 }
                 keyFailed = true
                 failures.lastOrNull()?.let { TranslationTrace.add("المفتاح مردش: $it") }
-                onStatus("المفتاح مردش، بترجم على الجهاز لحد ما يرجع")
+                onStatus(
+                    if (freeFallback) {
+                        "المفتاح مردش، بكمّل بالمترجم المجاني"
+                    } else {
+                        "المفتاح مردش، بترجم على الجهاز لحد ما يرجع"
+                    },
+                )
             }
         }
-        if (translated == null && engineChoice != TranslationEngine.DEVICE && !keyFailed) {
+        if (translated == null && engineChoice != TranslationEngine.DEVICE && (!keyFailed || freeFallback)) {
             onStatus("بترجم أونلاين...")
             val each = translateBubbles(numbered, "online", null, look.careful, onStatus, failures, batch)
             if (each.isNotEmpty()) {

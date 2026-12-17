@@ -50,6 +50,8 @@ fun TranslationEngineDialog(
     onTest: suspend (String) -> String?,
     onAutoNextChange: (Boolean) -> Unit,
     autoNext: Boolean,
+    freeFallback: Boolean,
+    onFreeFallbackChange: (Boolean) -> Unit,
     onTranslateAgain: () -> Unit,
     onShowOriginal: () -> Unit,
     onDismiss: () -> Unit,
@@ -63,6 +65,7 @@ fun TranslationEngineDialog(
         onLookChange(it)
     }
     var autoNextOn by remember { mutableStateOf(autoNext) }
+    var freeFallbackOn by remember { mutableStateOf(freeFallback) }
     var typed by remember(sheet.instructions) { mutableStateOf(sheet.instructions) }
     var status by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
@@ -200,6 +203,16 @@ fun TranslationEngineDialog(
                             }
                         }
                     }
+                    SwitchRow(
+                        title = "كمّل بالمترجم المجاني لما المفاتيح تخلص",
+                        body = "لو مفتاحك رفض الطلبات، الصفحة تتترجم بمترجم Google المجاني بدل ما " +
+                            "توقف على ترجمة الجهاز. الجودة أقل والنص بيطلع من الموبايل للخدمة المجانية.",
+                        checked = freeFallbackOn,
+                        onChange = {
+                            freeFallbackOn = it
+                            onFreeFallbackChange(it)
+                        },
+                    )
                     OutlinedTextField(
                         value = key,
                         onValueChange = {
