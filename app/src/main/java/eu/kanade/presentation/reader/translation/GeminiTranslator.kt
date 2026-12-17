@@ -60,6 +60,21 @@ object GeminiTranslator {
     @Volatile
     var instructions: String = ""
 
+    /**
+     * Every key he stored, in his order, and the one in use now. With one key this is that key and
+     * nothing changes. With more, a key that is refused on its limit hands the next request to the
+     * one after it, and the page carries on instead of stopping.
+     */
+    @Volatile
+    var keys: List<String> = emptyList()
+
+    @Volatile
+    var activeKey: Int = 0
+
+    /** Told which key is in use after a switch, so the sheet and the next start agree with it. */
+    @Volatile
+    var onKeySwitched: ((Int) -> Unit)? = null
+
     suspend fun translate(
         key: String,
         lines: List<Pair<Int, String>>,
@@ -97,26 +112,75 @@ object GeminiTranslator {
                     .put("maxOutputTokens", 8192),
             )
         }
+        // His keys in his order, starting from the one in use. A key that is refused on its limit,
+        // its validity or its models hands the same request to the next one.
+        val ring = if (keys.size > 1) keys else listOf(key)
+        val start = activeKey.coerceIn(0, ring.size - 1)
+        var lastError: String? = null
+        for (step in ring.indices) {
+            val index = (start + step) % ring.size
+            val attempt = attempt(ring[index], body.toString(), lines, focus)
+            val why = attempt.error
+            if (why == null) {
+                if (index != activeKey) {
+                    activeKey = index
+                    onKeySwitched?.invoke(index)
+                    TranslationTrace.add("الترجمة بقت على مفتاح ${index + 1}")
+                }
+                return@withContext attempt
+            }
+            lastError = why
+            if (!isKeyProblem(why)) return@withContext attempt
+            if (ring.size > 1) TranslationTrace.add("مفتاح ${index + 1} رفض، بجرّب اللي بعده")
+        }
+        Outcome(
+            null,
+            if (ring.size > 1) "كل المفاتيح رفضت دلوقتي. (${lastError ?: ""})" else lastError,
+        )
+    }
+
+    /** One key, one request: the model it can use, the reply, and what went wrong if it did. */
+    private suspend fun attempt(
+        key: String,
+        body: String,
+        lines: List<Pair<Int, String>>,
+        focus: Int?,
+    ): Outcome {
         var id = model ?: resolveModel(key)?.first
-        if (id == null) return@withContext Outcome(null, lastResolveError ?: "مش قادر أجيب موديل للمفتاح ده")
-        var payload = callQuietly(key, id, body.toString())
+        if (id == null) return Outcome(null, lastResolveError ?: "مش قادر أجيب موديل للمفتاح ده")
+        var payload = callQuietly(key, id, body)
         if (payload.error != null && payload.code == 404) {
             // The id was retired under us: ask again and retry the same request once.
             model = null
             id = resolveModel(key)?.first
-            if (id == null) return@withContext Outcome(null, lastResolveError ?: payload.error)
-            payload = callQuietly(key, id, body.toString())
+            if (id == null) return Outcome(null, lastResolveError ?: payload.error)
+            payload = callQuietly(key, id, body)
         }
-        if (payload.error != null) return@withContext Outcome(null, payload.error)
+        if (payload.error != null) return Outcome(null, payload.error)
         val parsed = parseReply(
             payload.text.orEmpty(),
             if (focus == null) lines.map { it.first } else listOf(focus),
         )
-        if (parsed == null) {
+        return if (parsed == null) {
             Outcome(null, "الموديل رد بشكل مش متوقع (مش سطر لكل فقاعة). بجرب تاني.")
         } else {
             Outcome(parsed, null)
         }
+    }
+
+    /** Whether another key could do better: a limit, a refused key, or a model it does not have. */
+    private fun isKeyProblem(error: String): Boolean {
+        val lower = error.lowercase()
+        return "429" in lower ||
+            "quota" in lower ||
+            "resource_exhausted" in lower ||
+            "حد الطلبات" in error ||
+            "الحد المسموح" in error ||
+            "المفتاح غلط" in error ||
+            "المفتاح مرفوض" in error ||
+            "مش مسموح" in error ||
+            "مش متاح للمفتاح" in error ||
+            "مش مفعّلة" in error
     }
 
     /** What the key offers, as (id, displayName) pairs, and the reason when it offers nothing. */

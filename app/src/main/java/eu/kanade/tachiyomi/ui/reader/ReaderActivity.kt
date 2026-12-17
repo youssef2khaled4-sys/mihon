@@ -195,6 +195,8 @@ class ReaderActivity : BaseActivity() {
     /** Whether the next tap on a translated balloon picks a word to correct. */
     private var correctingWords by mutableStateOf(false)
     private var translationHasKey by mutableStateOf(false)
+    private var translationKeys by mutableStateOf<List<String>>(emptyList())
+    private var translationActiveKey by mutableStateOf(0)
 
     /** The long press panel: what the reader thinks is true about translation right now. */
     private var traceVisible by mutableStateOf(false)
@@ -253,6 +255,15 @@ class ReaderActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
 
         translationHasKey = TranslationKeyStore.hasKey(this)
+        translationKeys = TranslationKeyStore.loadKeys(this)
+        translationActiveKey = TranslationKeyStore.activeIndex(this)
+        GeminiTranslator.keys = translationKeys
+        GeminiTranslator.activeKey = translationActiveKey
+        // When a key is refused and the app moves to the next one, that choice outlives the page.
+        GeminiTranslator.onKeySwitched = { index ->
+            TranslationKeyStore.setActiveIndex(this, index)
+            translationActiveKey = index
+        }
         // A stored key is the honest default: it is his key, not someone else's service. An engine
         // he picked himself in the sheet still wins over this.
         translationEngine = if (!TranslationSettings.hasChosenEngine(this) && translationHasKey) {
@@ -496,6 +507,8 @@ class ReaderActivity : BaseActivity() {
                     TranslationEngineDialog(
                         engine = translationEngine,
                         hasKey = translationHasKey,
+                        keys = translationKeys,
+                        activeKey = translationActiveKey,
                         autoNext = translationAutoNext,
                         look = viewModel.look,
                         onLookChange = {
@@ -513,19 +526,31 @@ class ReaderActivity : BaseActivity() {
                             viewModel.onEngineChosen(TranslationKeyStore.loadKey(this@ReaderActivity), it)
                         },
                         onSave = {
-                            TranslationKeyStore.saveKey(this@ReaderActivity, it)
+                            TranslationKeyStore.addKey(this@ReaderActivity, it)
+                            translationKeys = TranslationKeyStore.loadKeys(this@ReaderActivity)
+                            GeminiTranslator.keys = translationKeys
                             translationHasKey = true
                             // A key he just pasted is the engine he means to use, so it becomes
                             // the chosen one here. Stored behind a free-engine choice it would sit
                             // unused, which is the one thing a key field must never do.
                             TranslationSettings.setEngine(this@ReaderActivity, TranslationEngine.AI_KEY)
                             translationEngine = TranslationEngine.AI_KEY
-                            viewModel.onEngineChosen(it, TranslationEngine.AI_KEY)
+                            viewModel.onEngineChosen(
+                                TranslationKeyStore.loadKey(this@ReaderActivity),
+                                TranslationEngine.AI_KEY,
+                            )
                         },
-                        onRemove = {
-                            TranslationKeyStore.clearKey(this@ReaderActivity)
-                            translationHasKey = false
-                            viewModel.setTranslationDefaults(null, translationEngine)
+                        onRemove = { index ->
+                            TranslationKeyStore.removeKey(this@ReaderActivity, index)
+                            translationKeys = TranslationKeyStore.loadKeys(this@ReaderActivity)
+                            translationActiveKey = TranslationKeyStore.activeIndex(this@ReaderActivity)
+                            GeminiTranslator.keys = translationKeys
+                            GeminiTranslator.activeKey = translationActiveKey
+                            translationHasKey = translationKeys.isNotEmpty()
+                            viewModel.setTranslationDefaults(
+                                TranslationKeyStore.loadKey(this@ReaderActivity),
+                                translationEngine,
+                            )
                         },
                         onTest = { key ->
                             val error = GeminiTranslator.testKey(key)

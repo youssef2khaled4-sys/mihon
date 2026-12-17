@@ -39,11 +39,13 @@ import kotlinx.coroutines.launch
 fun TranslationEngineDialog(
     engine: TranslationEngine,
     hasKey: Boolean,
+    keys: List<String>,
+    activeKey: Int,
     look: TranslationLook,
     onLookChange: (TranslationLook) -> Unit,
     onEngineChange: (TranslationEngine) -> Unit,
     onSave: (String) -> Unit,
-    onRemove: () -> Unit,
+    onRemoveKey: (Int) -> Unit,
     onTest: suspend (String) -> String?,
     onAutoNextChange: (Boolean) -> Unit,
     autoNext: Boolean,
@@ -143,13 +145,50 @@ fun TranslationEngineDialog(
                 }
 
                 if (engine == TranslationEngine.AI_KEY) {
+                    // Every key he stored, which one is working, and how many are left after it.
+                    if (keys.isNotEmpty()) {
+                        Text(
+                            text = "المفاتيح: ${keys.size} · بستخدم المفتاح ${activeKey + 1} · " +
+                                "فاضل ${(keys.size - activeKey - 1).coerceAtLeast(0)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        keys.forEachIndexed { index, stored ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "مفتاح ${index + 1} · ${maskedKey(stored)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    if (index == activeKey) {
+                                        Text(
+                                            text = "شغّال دلوقتي",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        onRemoveKey(index)
+                                        status = "اتحذف مفتاح ${index + 1}"
+                                    },
+                                ) {
+                                    Text("حذف")
+                                }
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = key,
                         onValueChange = {
                             key = it
                             status = null
                         },
-                        label = { Text("مفتاح Gemini") },
+                        label = { Text("ضيف مفتاح Gemini جديد") },
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -178,21 +217,11 @@ fun TranslationEngineDialog(
                             onClick = {
                                 onSave(key)
                                 key = ""
-                                status = "اتحفظ المفتاح"
+                                status = "اتضاف المفتاح"
                             },
                             enabled = key.isNotBlank(),
                         ) {
-                            Text("حفظ")
-                        }
-                        if (hasKey) {
-                            TextButton(
-                                onClick = {
-                                    onRemove()
-                                    status = "اتحذف المفتاح"
-                                },
-                            ) {
-                                Text("حذف المفتاح")
-                            }
+                            Text("إضافة")
                         }
                     }
                 }
@@ -484,6 +513,10 @@ private fun SwitchRow(
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
+
+/** A key is never shown again, only enough of its tail to tell two of them apart. */
+private fun maskedKey(key: String): String =
+    if (key.length <= 4) "••••" else "••••" + key.takeLast(4)
 
 /** The reading dial's stop, named the way the sheet names it. */
 private fun qualityName(quality: Int): String = when {
