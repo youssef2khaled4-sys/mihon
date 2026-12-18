@@ -52,6 +52,8 @@ fun TranslationEngineDialog(
     autoNext: Boolean,
     freeFallback: Boolean,
     onFreeFallbackChange: (Boolean) -> Unit,
+    freeEngine: FreeEngine,
+    onFreeEngineChange: (FreeEngine) -> Unit,
     onTranslateAgain: () -> Unit,
     onShowOriginal: () -> Unit,
     onDismiss: () -> Unit,
@@ -66,6 +68,7 @@ fun TranslationEngineDialog(
     }
     var autoNextOn by remember { mutableStateOf(autoNext) }
     var freeFallbackOn by remember { mutableStateOf(freeFallback) }
+    var freeEngineNow by remember { mutableStateOf(freeEngine) }
     var typed by remember(sheet.instructions) { mutableStateOf(sheet.instructions) }
     var status by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
@@ -213,6 +216,37 @@ fun TranslationEngineDialog(
                             onFreeFallbackChange(it)
                         },
                     )
+                    if (freeFallbackOn) {
+                        Text(
+                            text = "المترجم المجاني",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            FreeEngine.entries.forEach { option ->
+                                Choice(
+                                    label = option.label,
+                                    selected = freeEngineNow == option,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        freeEngineNow = option
+                                        onFreeEngineChange(option)
+                                    },
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (freeEngineNow == FreeEngine.MICROSOFT) {
+                                "مايكروسوفت، اللي جربته وطلع الأنضف. النص بيتبعت لمايكروسوفت."
+                            } else {
+                                "جوجل، نفس المترجم المجاني القديم. النص بيتبعت لجوجل."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     OutlinedTextField(
                         value = key,
                         onValueChange = {

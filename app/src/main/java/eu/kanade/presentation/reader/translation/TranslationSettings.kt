@@ -14,9 +14,20 @@ enum class TranslationEngine(val label: String) {
     }
 }
 
+/** Which free translator the reader uses when his own keys cannot do the page. */
+enum class FreeEngine(val label: String) {
+    MICROSOFT("مايكروسوفت"),
+    GOOGLE("جوجل"),
+    ;
+
+    companion object {
+        fun from(name: String?): FreeEngine = entries.firstOrNull { it.name == name } ?: MICROSOFT
+    }
+}
+
 /** Which engine the reader uses. Not a secret, so it lives in plain preferences. */
 object TranslationSettings {
-    private const val CACHE_VERSION = 9
+    private const val CACHE_VERSION = 10
 
     private const val PREFS = "translation_engine"
     private const val PREF_ENGINE = "engine"
@@ -28,6 +39,7 @@ object TranslationSettings {
     private const val PREF_COLOUR_DEFAULTED = "colour_default_original"
     private const val PREF_INSTRUCTIONS = "instructions"
     private const val PREF_FREE_FALLBACK = "free_fallback"
+    private const val PREF_FREE_ENGINE = "free_engine"
 
     /**
      * Drops everything an older build cached, once, so a page he already read is translated again
@@ -124,6 +136,17 @@ object TranslationSettings {
      */
     fun freeFallback(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_FREE_FALLBACK, false)
+
+    /** Which free translator the fallback uses. Microsoft by default: his own pick after testing both. */
+    fun freeEngine(context: Context): FreeEngine =
+        FreeEngine.from(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PREF_FREE_ENGINE, null))
+
+    fun setFreeEngine(context: Context, engine: FreeEngine) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(PREF_FREE_ENGINE, engine.name)
+            .apply()
+    }
 
     fun setFreeFallback(context: Context, on: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

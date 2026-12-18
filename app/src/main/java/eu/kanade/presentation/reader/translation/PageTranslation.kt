@@ -251,7 +251,9 @@ object PageTranslator {
         look: TranslationLook = TranslationLook(),
         batch: Boolean = false,
         freeFallback: Boolean = false,
-    ): PageTranslationResult = runPage(bitmap, onStatus, apiKey, engine, look, batch, freeFallback).result
+        freeEngine: FreeEngine = FreeEngine.MICROSOFT,
+    ): PageTranslationResult =
+        runPage(bitmap, onStatus, apiKey, engine, look, batch, freeFallback, freeEngine).result
 
     /**
      * The page as JSON: the page size, every recogniser's raw block, line and word rects with their
@@ -475,6 +477,7 @@ object PageTranslator {
         look: TranslationLook = TranslationLook(),
         batch: Boolean = false,
         freeFallback: Boolean = false,
+        freeEngine: FreeEngine = FreeEngine.MICROSOFT,
     ): Run {
         val width = bitmap.width.coerceAtLeast(1)
         val height = bitmap.height.coerceAtLeast(1)
@@ -699,11 +702,19 @@ object PageTranslator {
             }
         }
         if (translated == null && engineChoice != TranslationEngine.DEVICE && (!keyFailed || freeFallback)) {
-            onStatus("بترجم أونلاين...")
-            val each = translateBubbles(numbered, "online", null, look.careful, onStatus, failures, batch)
+            // The page his key could not do goes to the free translator he picked in the sheet:
+            // Microsoft by default, Google if he chose it. A page he asked to translate online
+            // himself stays on Google, the engine that choice names.
+            val free = if (keyFailed && freeFallback && freeEngine == FreeEngine.MICROSOFT) {
+                "microsoft"
+            } else {
+                "online"
+            }
+            onStatus(if (free == "microsoft") "بترجم بمايكروسوفت المجاني..." else "بترجم أونلاين...")
+            val each = translateBubbles(numbered, free, null, look.careful, onStatus, failures, batch)
             if (each.isNotEmpty()) {
                 translated = each
-                engine = "online"
+                engine = free
             }
         }
         if (translated == null) {
@@ -1016,6 +1027,13 @@ object PageTranslator {
     // context the model reads. This is the shape the background pass over a chapter uses, because a
     // chapter is twenty pages of bubbles and one request per bubble does not finish. A bubble the
     // single reply drops, or hands back in Latin, is asked for on its own afterwards.
+    // The free backend for this pass: Microsoft when the fallback picked it, Google otherwise.
+    private suspend fun freeTranslate(
+        engine: String,
+        lines: List<Pair<Int, String>>,
+    ): OnlineTranslator.Outcome =
+        if (engine == "microsoft") MicrosoftTranslator.translate(lines) else OnlineTranslator.translate(lines)
+
     private suspend fun translateBubblesAtOnce(
         numbered: List<Pair<Int, String>>,
         engine: String,
@@ -1031,7 +1049,7 @@ object PageTranslator {
             refused = reply.error
             reply.lines?.forEach { (id, text) -> if (text.isNotBlank()) out[id] = text }
         } else {
-            val reply = OnlineTranslator.translate(numbered)
+            val reply = freeTranslate(engine, numbered)
             refused = reply.error
             reply.lines?.forEach { (id, text) -> if (text.isNotBlank()) out[id] = text }
         }
@@ -1059,7 +1077,7 @@ object PageTranslator {
                     refine = got,
                 ).lines?.get(id)
             } else {
-                OnlineTranslator.translate(listOf(id to text)).lines?.get(id)
+                freeTranslate(engine, listOf(id to text)).lines?.get(id)
             }
             asked++
             if (!again.isNullOrBlank() && again.any { it in '\u0600'..'\u06FF' }) out[id] = again
@@ -1098,7 +1116,7 @@ object PageTranslator {
                     if (TranslationStore.isRateLimited(why)) return out
                 }
             } else {
-                val reply = OnlineTranslator.translate(window)
+                val reply = freeTranslate(engine, window)
                 got = reply.lines?.get(id)
                 val why = reply.error
                 if (why != null) {

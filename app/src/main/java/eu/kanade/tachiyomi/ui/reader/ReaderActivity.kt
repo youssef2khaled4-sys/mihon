@@ -94,6 +94,7 @@ import eu.kanade.presentation.reader.WordCorrectionDialog
 import eu.kanade.presentation.reader.appbars.ReaderAppBars
 import eu.kanade.presentation.reader.components.ChapterNavigatorType
 import eu.kanade.presentation.reader.settings.ReaderSettingsDialog
+import eu.kanade.presentation.reader.translation.FreeEngine
 import eu.kanade.presentation.reader.translation.GeminiTranslator
 import eu.kanade.presentation.reader.translation.PageTranslationDialog
 import eu.kanade.presentation.reader.translation.TranslationEngine
@@ -203,6 +204,7 @@ class ReaderActivity : BaseActivity() {
     private var translationEngine by mutableStateOf(TranslationEngine.ONLINE)
     private var translationAutoNext by mutableStateOf(true)
     private var translationFreeFallback by mutableStateOf(false)
+    private var translationFreeEngine by mutableStateOf(FreeEngine.MICROSOFT)
     private var autoTurnJob: Job? = null
 
     private val autoTurnDelayMs = 2500L
@@ -274,6 +276,7 @@ class ReaderActivity : BaseActivity() {
         }
         translationAutoNext = TranslationSettings.autoNext(this)
         translationFreeFallback = TranslationSettings.freeFallback(this)
+        translationFreeEngine = TranslationSettings.freeEngine(this)
         GeminiTranslator.model = TranslationSettings.geminiModel(this)
         viewModel.autoTranslate = translationAutoNext
         viewModel.look = TranslationSettings.look(this)
@@ -516,6 +519,11 @@ class ReaderActivity : BaseActivity() {
                         onFreeFallbackChange = {
                             TranslationSettings.setFreeFallback(this@ReaderActivity, it)
                             translationFreeFallback = it
+                        },
+                        freeEngine = translationFreeEngine,
+                        onFreeEngineChange = {
+                            TranslationSettings.setFreeEngine(this@ReaderActivity, it)
+                            translationFreeEngine = it
                         },
                         look = viewModel.look,
                         onLookChange = {

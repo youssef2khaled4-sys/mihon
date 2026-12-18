@@ -1850,6 +1850,7 @@ class ReaderViewModel(
                         look,
                         batch = batch,
                         freeFallback = TranslationSettings.freeFallback(context),
+                        freeEngine = TranslationSettings.freeEngine(context),
                     )
                 }
                     .getOrElse { e ->
