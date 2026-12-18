@@ -69,7 +69,10 @@ object MicrosoftTranslator {
         for ((_, text) in chunk) {
             payload.put(JSONObject().put("Text", text.replace("\n", " ").trim()))
         }
-        val url = ENDPOINT.toHttpUrl() + "?api-version=3.0&to=ar"
+        val url = ENDPOINT.toHttpUrl().newBuilder()
+            .addQueryParameter("api-version", "3.0")
+            .addQueryParameter("to", "ar")
+            .build()
         val request = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $bearer")
