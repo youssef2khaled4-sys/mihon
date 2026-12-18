@@ -15,9 +15,25 @@ enum class TranslationEngine(val label: String) {
 }
 
 /** Which free translator the reader uses when his own keys cannot do the page. */
-enum class FreeEngine(val label: String) {
-    MICROSOFT("مايكروسوفت"),
-    GOOGLE("جوجل"),
+enum class FreeEngine(val label: String, val where: String) {
+    MICROSOFT(
+        "مايكروسوفت",
+        "النص بيتبعت لمايكروسوفت (Bing). عربي نضيف، وهو اللي جربته وطلع الأفضل.",
+    ),
+    GOOGLE(
+        "جوجل",
+        "النص بيتبعت لجوجل. أسرع وأثبت، عربيته نضيفة.",
+    ),
+    YANDEX(
+        "ياندكس",
+        "النص بيتبعت لياندكس. حرفي شوية في العربي، ومحتاج مفتاح من Yandex Cloud " +
+            "لأن النسخة المجانية القديمة اتقفلت — لحد ما تضيف المفتاح الصفحة بتتترجم بجوجل.",
+    ),
+    CAIYUN(
+        "كاييون",
+        "النص بيتبعت لكاييون. مترجم صيني مش بيدعم الترجمة للعربي خالص، " +
+            "فمش هيترجم هنا — الصفحة بتتترجم بجوجل.",
+    ),
     ;
 
     companion object {

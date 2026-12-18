@@ -222,29 +222,29 @@ fun TranslationEngineDialog(
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(top = 8.dp),
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            FreeEngine.entries.forEach { option ->
-                                Choice(
-                                    label = option.label,
-                                    selected = freeEngineNow == option,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        freeEngineNow = option
-                                        onFreeEngineChange(option)
-                                    },
-                                )
+                        // Every engine in the list, with the line that says where the page text goes.
+                        FreeEngine.entries.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                pair.forEach { option ->
+                                    Choice(
+                                        label = option.label,
+                                        selected = freeEngineNow == option,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            freeEngineNow = option
+                                            onFreeEngineChange(option)
+                                        },
+                                    )
+                                }
                             }
                         }
                         Text(
-                            text = if (freeEngineNow == FreeEngine.MICROSOFT) {
-                                "مايكروسوفت، اللي جربته وطلع الأنضف. النص بيتبعت لمايكروسوفت."
-                            } else {
-                                "جوجل، نفس المترجم المجاني القديم. النص بيتبعت لجوجل."
-                            },
+                            text = freeEngineNow.where,
                             style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 4.dp),
                         )
                     }
                     OutlinedTextField(

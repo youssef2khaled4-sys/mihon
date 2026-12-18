@@ -711,9 +711,18 @@ object PageTranslator {
                 "online"
             }
             onStatus(if (free == "microsoft") "بترجم بمايكروسوفت المجاني..." else "بترجم أونلاين...")
-            val each = translateBubbles(numbered, free, null, look.careful, onStatus, failures, batch)
-            if (each.isNotEmpty()) {
-                translated = each
+            var got = translateBubbles(numbered, free, null, look.careful, onStatus, failures, batch)
+            // Microsoft's free door can be shut without notice. Google is the one that stays open,
+            // so a page Microsoft refuses is still translated instead of dropping to the device.
+            if (got.isEmpty() && free != "online") {
+                onStatus("مايكروسوفت مردش، بجرّب جوجل...")
+                got = translateBubbles(numbered, "online", null, look.careful, onStatus, failures, batch)
+                if (got.isNotEmpty()) {
+                    translated = got
+                    engine = "online"
+                }
+            } else if (got.isNotEmpty()) {
+                translated = got
                 engine = free
             }
         }
